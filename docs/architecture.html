@@ -1,0 +1,215 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { width: 1520px; height: 950px; background: #fff;
+        font-family: "Times New Roman", Times, serif; color: #0f172a; position: relative; }
+      .b { position: absolute; padding: 8px 12px; font-size: 16px; line-height: 1.32;
+        text-align: center; z-index: 8; }
+      .b b.t { display: block; font-size: 19.5px; margin-bottom: 2px; }
+      .b .s { display: block; font-size: 14.8px; line-height: 1.29; }
+      .pat { display: block; font-style: italic; font-size: 13.6px; margin-top: 2px; }
+      .user { background: #ffffff; border: 2.5px solid #334155; }
+      .code { background: #f1f5f9; border: 2.5px solid #475569; }
+      .guard { background: #fef2f2; border: 2.5px solid #dc2626; color: #7f1d1d; }
+      .agent { background: #eef2ff; border: 2.5px solid #4f46e5; color: #1e1b4b; }
+      .tool { background: #ecfdf5; border: 2.5px solid #059669; color: #064e3b; }
+      .store { background: #fff7ed; border: 2.5px solid #c2410c; color: #7c2d12; }
+      .out { background: #fdf4ff; border: 2.5px solid #a21caf; color: #4a044e; }
+      .agent .pat { color: #4338ca; }
+      .tool .pat { color: #047857; }
+      .out .pat { color: #86198f; }
+      .cont { position: absolute; border: 1.5px dashed #cbd5e1; border-radius: 7px;
+        background: #fcfdfe; z-index: 1; }
+      .cont .ct { position: absolute; top: 10px; width: 100%; text-align: center;
+        font-size: 18px; color: #475569; }
+      .cont .ct b { color: #0f172a; font-size: 19px; }
+      h1 { position: absolute; left: 44px; top: 24px; font-size: 31px; letter-spacing: -0.2px; }
+      .sub { position: absolute; left: 46px; top: 64px; font-size: 17.5px; color: #475569; }
+      .note { font-size: 14.8px; text-align: left; line-height: 1.38; }
+      .note b.t { text-align: center; }
+      .note ul { margin: 4px 0 0 15px; }
+      .note li { margin-bottom: 3px; }
+      code { font-family: "Courier New", monospace; font-size: 0.93em; }
+      .lst { text-align: left; font-size: 15px; line-height: 1.45; }
+      .lst .g { color: #047857; font-style: italic; font-size: 13.8px; }
+      .key { position: absolute; left: 46px; top: 886px; font-size: 15.5px; color: #334155; }
+      .key span { display: inline-block; margin-right: 27px; }
+      .key i { display: inline-block; width: 25px; height: 13px; border-radius: 2px;
+        vertical-align: -1px; margin-right: 7px; }
+      svg { position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none; }
+      text { font-family: "Times New Roman", Times, serif; }
+    </style>
+  </head>
+  <body>
+    <h1>BudgetWise v2 &mdash; Agent Architecture (prototype)</h1>
+    <div class="sub">
+      Code reads what you type and keeps every record. The model is handed numbers that are already worked out, and only writes the words.
+    </div>
+
+    <div class="cont" style="left:44px; top:110px; width:350px; height:600px">
+      <div class="ct"><b>1 &middot; Front door</b> &nbsp;code only, no model call</div>
+    </div>
+    <div class="b user" style="left:60px; top:148px; width:318px; height:82px">
+      <b class="t">You</b><span class="s">&ldquo;$20 on lunch and $4 on snacks&rdquo;<br/>&ldquo;can I afford $60?&rdquo;</span>
+    </div>
+    <div class="b code" style="left:60px; top:242px; width:318px; height:60px">
+      <b class="t">React web app</b><span class="s">Home &middot; Activity &middot; Insights &middot; Coach &middot; You</span>
+    </div>
+    <div class="b code" style="left:60px; top:314px; width:318px; height:60px">
+      <b class="t">FastAPI server</b><span class="s"><code>bw/api.py</code> &middot; checks every field</span>
+    </div>
+    <div class="b guard" style="left:60px; top:386px; width:318px; height:80px">
+      <b class="t">Input guardrail</b><span class="s">Off-topic &middot; card numbers &middot; prompt injection<span class="pat">guardrails.py, unchanged from M4</span></span>
+    </div>
+    <div class="b code" style="left:60px; top:478px; width:318px; height:118px">
+      <b class="t">Message reader</b><span class="s">Pulls out the amount, date and category.<br/>spend &middot; money in &middot; fund &middot; goal &middot; afford<br/>&middot; a question for the coach<span class="pat">bw/parse.py &mdash; plain code, never the model</span></span>
+    </div>
+    <div class="b out" style="left:60px; top:606px; width:318px; height:100px">
+      <b class="t">You confirm the form</b><span class="s">You see the amount, date and category<br/>and tap Save.<br/><b>Nothing is saved until you do.</b></span>
+    </div>
+
+    <div class="cont" style="left:414px; top:110px; width:340px; height:600px">
+      <div class="ct"><b>2 &middot; Three agents</b> &nbsp;NRP <code>gpt-oss</code></div>
+    </div>
+    <div class="b agent" style="left:430px; top:154px; width:310px; height:104px">
+      <b class="t">Coach</b><span class="s">Writes today&rsquo;s one message.<br/>Code picks which fact it is about.<span class="pat">once a day &middot; fixed JSON shape</span></span>
+    </div>
+    <div class="b agent" style="left:430px; top:276px; width:310px; height:104px">
+      <b class="t">Advisor</b><span class="s">Answers your questions in the chat,<br/>using your numbers and the guides.<span class="pat">one call, then the answer is checked</span></span>
+    </div>
+    <div class="b agent" style="left:430px; top:398px; width:310px; height:104px">
+      <b class="t">Reviewer</b><span class="s">Turns an uploaded statement into<br/>a short spending review.<span class="pat">after a CSV upload</span></span>
+    </div>
+    <div class="b agent" style="left:430px; top:556px; width:310px; height:140px; background:#f8f7ff; border-style:dashed">
+      <b class="t">No tools at all</b><span class="s">In M4 the Bookkeeper had 10 write tools and the agents called an MCP server. Here the model is handed a page of text and writes words back.<br/><b>It cannot save, change or delete anything.</b></span>
+    </div>
+
+    <div class="cont" style="left:790px; top:110px; width:414px; height:600px">
+      <div class="ct"><b>3 &middot; Numbers &amp; records</b> &nbsp;Python, never the model</div>
+    </div>
+    <div class="b tool" style="left:806px; top:150px; width:382px; height:124px">
+      <b class="t">What the model is given</b><span class="s lst">&bull; <b>The fact sheet</b> &mdash; your goal, pace, spending<br/>&nbsp;&nbsp;&nbsp;and income, amounts written out ($5.50)<br/>&bull; <b>The guides that match</b> &mdash; 5 CFPB and Penn<br/>&nbsp;&nbsp;&nbsp;State files, keyword search <span class="g">(no ChromaDB)</span></span>
+    </div>
+    <div class="b tool" style="left:806px; top:294px; width:382px; height:126px">
+      <b class="t">Money engine &nbsp;<code>bw/engine.py</code></b><span class="s">Every number you see. How fast the fund is growing, the date you will actually reach the goal, the ways to get there, &ldquo;what if I cut back&rdquo;, and the insights.</span>
+    </div>
+    <div class="b store" style="left:806px; top:440px; width:382px; height:96px">
+      <b class="t">SQLite &nbsp;<code>data/budgetwise.db</code></b><span class="s">Your goal, your fund, spending and money in.<br/>One file on your computer. Git-ignored.</span>
+    </div>
+    <div class="b store" style="left:806px; top:556px; width:382px; height:96px">
+      <b class="t">Ledger &nbsp;<code>bw/ledger.py</code></b><span class="s">The only code that writes. Every row comes from<br/>a form you confirmed or a CSV you uploaded.</span>
+    </div>
+
+    <div class="b out" style="left:44px; top:730px; width:350px; height:122px">
+      <b class="t">What you see</b><span class="s">The message, and buttons picked by code:<br/><i>Add to my fund</i> &middot; <i>See my spending</i> &middot; <i>Try again</i>.<br/>The model may not ask a question back, so<br/>you can never get stuck going in circles.</span>
+    </div>
+    <div class="b guard" style="left:414px; top:730px; width:340px; height:122px">
+      <b class="t">Grounding check</b><span class="s">Every $ amount must appear in the fact sheet.<br/>If one does not: ask once more, then show<br/>Python&rsquo;s own numbers instead.<br/>Amounts are tidied to $0.00 either way.</span>
+    </div>
+    <div class="b tool" style="left:790px; top:730px; width:414px; height:122px">
+      <b class="t">Bank &amp; credit card CSV</b><span class="s">Any bank&rsquo;s export. Keyword rules label the rows.<br/>Re-uploads never double-count, card payments are<br/>not counted twice, and a purchase you already<br/>typed is matched instead of repeated.</span>
+    </div>
+
+    <div class="b code note" style="left:1224px; top:110px; width:252px; height:330px">
+      <b class="t">What changed after<br/>user testing</b>
+      <ul>
+        <li>The app is now about <b>one savings goal</b> and a fund you add to whenever you like.</li>
+        <li><b>No pay schedule.</b> Money in is logged when it arrives, so gig work fits.</li>
+        <li>The AI used to read your words and save them. Now <b>code reads, you confirm, and the AI never writes.</b></li>
+        <li>Five agents became <b>three</b>, with no tools.</li>
+      </ul>
+    </div>
+    <div class="b code note" style="left:1224px; top:452px; width:252px; height:174px">
+      <b class="t">Why the model has<br/>no tools</b>
+      A model that mis-reads &ldquo;about 1900&rdquo; and writes it straight to the database is a mistake nobody can see. A form you tap Save on is slower to build and far safer.
+    </div>
+    <div class="b code note" style="left:1224px; top:638px; width:252px; height:152px">
+      <b class="t">If the AI is slow,<br/>wrong or off</b>
+      Nothing waits on it. A timeout shows the calculated text instead. With no API key at all, every screen still works.
+    </div>
+    <div class="b store note" style="left:1224px; top:802px; width:252px; height:106px">
+      <b class="t">Stays on your computer</b>
+      No login, no bank connection. The database and the <code>.env</code> key are git-ignored.
+    </div>
+
+    <div class="key">
+      <span><i style="background:#f1f5f9;border:2px solid #475569"></i>Python code</span>
+      <span><i style="background:#eef2ff;border:2px solid #4f46e5"></i>AI agent</span>
+      <span><i style="background:#ecfdf5;border:2px solid #059669"></i>Tools &amp; calculations</span>
+      <span><i style="background:#fef2f2;border:2px solid #dc2626"></i>Guardrail</span>
+      <span><i style="background:#fff7ed;border:2px solid #c2410c"></i>Stored data</span>
+      <span><i style="background:#fdf4ff;border:2px solid #a21caf"></i>Shown to you</span>
+    </div>
+
+    <svg width="1520" height="950">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#334155" /></marker>
+        <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#059669" /></marker>
+        <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#c2410c" /></marker>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b91c1c" /></marker>
+        <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#a21caf" /></marker>
+        <marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" /></marker>
+      </defs>
+
+      <g fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a)">
+        <path d="M 219 230 L 219 238" />
+        <path d="M 219 302 L 219 310" />
+        <path d="M 219 374 L 219 382" />
+        <path d="M 219 466 L 219 474" />
+        <path d="M 219 596 L 219 604" />
+      </g>
+
+      <g fill="none" stroke="#334155" stroke-width="2.2">
+        <path d="M 378 537 L 404 537 L 404 328" />
+      </g>
+      <g fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#a)">
+        <path d="M 404 328 L 426 328" />
+      </g>
+
+      <g fill="none" stroke="#059669" stroke-width="2.2">
+        <path d="M 806 196 L 776 196 L 776 450" />
+      </g>
+      <g fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#ag)">
+        <path d="M 776 206 L 744 206" />
+        <path d="M 776 328 L 744 328" />
+        <path d="M 776 450 L 744 450" />
+      </g>
+      <text x="585" y="532" text-anchor="middle" font-size="14.2" fill="#047857">the fact sheet is all the model ever sees</text>
+
+      <g fill="none" stroke="#c2410c" stroke-width="2.4" marker-end="url(#ao)">
+        <path d="M 996 556 L 996 540" />
+      </g>
+      <g fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#ag)">
+        <path d="M 996 440 L 996 424" />
+        <path d="M 996 294 L 996 278" />
+      </g>
+
+      <g fill="none" stroke="#c2410c" stroke-width="2.4" marker-end="url(#ao)">
+        <path d="M 219 706 L 219 722 L 800 722 L 800 604" />
+      </g>
+      <text x="470" y="716" font-size="13.8" fill="#9a3412">every saved row</text>
+
+      <g fill="none" stroke="#c2410c" stroke-width="2.4" marker-end="url(#ao)">
+        <path d="M 1100 730 L 1100 658" />
+      </g>
+
+      <g fill="none" stroke="#b91c1c" stroke-width="2.2" marker-end="url(#ar)">
+        <path d="M 585 700 L 585 726" />
+      </g>
+      <text x="598" y="716" font-size="13.8" fill="#b91c1c">every answer</text>
+
+      <g fill="none" stroke="#a21caf" stroke-width="2.4" marker-end="url(#ap)">
+        <path d="M 414 791 L 398 791" />
+      </g>
+
+      <g fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ad)">
+        <path d="M 44 791 L 24 791 L 24 272 L 56 272" />
+      </g>
+
+
+      </svg>
+  </body>
+</html>

@@ -96,6 +96,15 @@ The design uses the same colours, fonts and header as the M4 app. Dark mode and 
 
 ## 5. How it is built
 
+![BudgetWise v2 agent architecture](docs/architecture.png)
+
+_Source: [`docs/architecture.html`](docs/architecture.html) — open it in a browser and take a
+screenshot at 1520&times;950 to regenerate it._
+
+> **Note:** the diagram in the repo root (`docs/architecture.png`) is the **M4** app's and does
+> not describe v2. The five agents, the Bookkeeper's ten write tools, the MCP tool server and
+> ChromaDB are all gone here.
+
 | Job | Done by | Why |
 |---|---|---|
 | Reading amounts, dates and categories out of a typed sentence | Code (`bw/parse.py`) | Normal sentences broke the AI in testing |
@@ -159,6 +168,7 @@ bw/parse.py         reads typed sentences into pre-filled forms (no AI)
 bw/ai.py            the Coach, Advisor and Reviewer agents and their safety nets
 bw/db.py            the SQLite database
 bw/sample.py        Maya, the sample person
+docs/               the architecture diagram and the HTML it is made from
 bw/guardrails.py    copied unchanged from the M4 app
 bw/importer.py      the bank CSV reader, from the M4 app
 bw/categories.py    categories and merchant rules from the M4 app, plus chat keywords
