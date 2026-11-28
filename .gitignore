@@ -1,0 +1,19 @@
+# Rules for this folder only. They sit on top of the repo's root .gitignore,
+# and where the two disagree, this file wins (git uses the closest .gitignore).
+
+# The built web app IS committed on purpose, so BudgetWise v2 runs straight after a
+# clone with no Node install. The root .gitignore has a general "dist/" rule meant for
+# Python packaging, and it would hide this folder, so this line puts it back.
+!web/dist/
+
+# Your own data. The app makes this database the first time it runs.
+data/
+*.db
+*.db-journal
+
+# Node packages. Only needed if you want to rebuild the web app yourself.
+web/node_modules/
+web/*.tsbuildinfo
+
+# Local secrets. .env.example is committed; a real .env never is.
+.env

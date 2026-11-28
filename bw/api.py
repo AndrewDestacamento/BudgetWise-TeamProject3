@@ -1,0 +1,543 @@
+"""BudgetWise v2 web API (FastAPI).
+
+Information in is checked by code: every amount, date and category goes through a validated
+form before it is saved, even when it started as a typed sentence. The AI only writes text
+(the daily message, chat answers, the statement review) and can't save anything.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+from . import ai, db, engine, guardrails, ledger, sample
+from .categories import CATEGORIES, LOG_CATEGORIES, label
+from .parse import parse_money, read_message
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "web" / "dist"
+app = FastAPI(title="BudgetWise v2")
+SEVERITY = {"high": 0, "medium": 1, "good": 2, "low": 3}
+
+
+def _rank(i: dict) -> tuple:
+    """Most important first. Reaching the goal beats everything."""
+    return (0 if i["id"] == "goal_done" else 1, SEVERITY[i["severity"]])
+
+
+def _day(v: str | None) -> str:
+    if not v:
+        return db.today().isoformat()
+    try:
+        d = date.fromisoformat(v[:10])
+    except ValueError:
+        raise ValueError("Pick a date from the calendar.")
+    if d > db.today() + timedelta(days=1):
+        raise ValueError("That date is in the future.")
+    if d < db.today() - timedelta(days=400):
+        raise ValueError("That date is more than a year ago.")
+    return d.isoformat()
+
+
+def _need_goal() -> dict:
+    g = engine.active_goal()
+    if not g:
+        raise HTTPException(400, "Set up a savings goal first.")
+    return g
+
+
+# ------------------------------------------------------------------ models
+class GoalIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    target: float = Field(gt=0, le=1_000_000)
+    deadline: str | None = None
+    saved: float = Field(default=0, ge=0, le=1_000_000)
+    why: str | None = Field(default=None, max_length=140)
+
+    @field_validator("deadline")
+    @classmethod
+    def _deadline(cls, v):
+        if not v:
+            return None
+        d = date.fromisoformat(v[:10])
+        if d <= db.today():
+            raise ValueError("Pick a date after today, or choose 'No date'.")
+        return d.isoformat()
+
+
+class GoalPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    target: float | None = Field(default=None, gt=0, le=1_000_000)
+    deadline: str | None = None
+    clear_deadline: bool = False
+    why: str | None = Field(default=None, max_length=140)
+
+
+class FundIn(BaseModel):
+    amount: float = Field(gt=0, le=100_000)
+    direction: Literal["add", "take"] = "add"
+    date: str | None = Field(default=None, validate_default=True)
+    note: str | None = Field(default=None, max_length=80)
+
+    @field_validator("date")
+    @classmethod
+    def _d(cls, v):
+        return _day(v)
+
+
+class SpendItem(BaseModel):
+    amount: float = Field(gt=0, le=100_000)
+    category: str
+    note: str | None = Field(default=None, max_length=60)
+    date: str | None = Field(default=None, validate_default=True)
+    payment: Literal["account", "card"] = "account"
+
+    @field_validator("category")
+    @classmethod
+    def _c(cls, v):
+        if v not in CATEGORIES or v in ("income", "transfer"):
+            raise ValueError("Pick a category.")
+        return v
+
+    @field_validator("date")
+    @classmethod
+    def _d(cls, v):
+        return _day(v)
+
+
+class SpendIn(BaseModel):
+    items: list[SpendItem] = Field(min_length=1, max_length=12)
+
+
+class IncomeIn(BaseModel):
+    amount: float = Field(gt=0, le=1_000_000)
+    date: str | None = Field(default=None, validate_default=True)
+    note: str | None = Field(default=None, max_length=60)
+
+    @field_validator("date")
+    @classmethod
+    def _d(cls, v):
+        return _day(v)
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+
+
+class DailyAnswer(BaseModel):
+    answer: Literal["nothing", "logged", "skip"]
+
+
+class RestoreIn(BaseModel):
+    kind: Literal["spend", "income", "fund"]
+    row: dict
+
+
+class SettingsIn(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+    default_payment: Literal["account", "card"] | None = None
+
+
+# ------------------------------------------------------------------ state and home
+@app.get("/api/state")
+def state():
+    today = db.today()
+    return {"today": today.isoformat(), "has_goal": engine.active_goal() is not None,
+            "name": db.get_setting("name"), "ai": ai.status(), "demo": db.get_setting("demo", False),
+            "categories": [{"id": c, "label": label(c)} for c in LOG_CATEGORIES],
+            "default_payment": db.get_setting("default_payment", "account")}
+
+
+@app.get("/api/home")
+def home():
+    today = db.today()
+    gs = engine.goal_status(today)
+    ins = sorted(engine.insights(today), key=_rank)
+    return {"goal": gs, "daily": daily_card(today), "week": engine.week_summary(today),
+            "quick": engine.quick_buttons(), "insights": ins[:3], "recent": engine.activity(6),
+            "spending": _home_spending(today)}
+
+
+def _home_spending(today):
+    sp = engine.spending_profile(today)
+    return {"per_week": sp["flexible_per_week"], "range_text": sp["range_text"], "entries": sp["entries"],
+            "enough": sp["enough"], "days": sp["days"],
+            "categories": sp["categories"][:5]}
+
+
+# ------------------------------------------------------------------ goal and fund
+@app.post("/api/goal")
+def create_goal(g: GoalIn):
+    gid = ledger.create_goal(g.name, g.target, g.deadline, g.saved, g.why)
+    return {"id": gid, "goal": engine.goal_status()}
+
+
+@app.patch("/api/goal/{gid}")
+def patch_goal(gid: str, p: GoalPatch):
+    fields = {}
+    if p.name:
+        fields["name"] = p.name.strip()
+    if p.target:
+        fields["target"] = round(p.target, 2)
+    if p.why is not None:
+        fields["why"] = p.why.strip() or None
+    if p.clear_deadline:
+        fields["deadline"] = None
+    elif p.deadline:
+        d = date.fromisoformat(p.deadline[:10])
+        if d <= db.today():
+            raise HTTPException(400, "Pick a date after today.")
+        fields["deadline"] = d.isoformat()
+    ledger.update_goal(gid, **fields)
+    return {"goal": engine.goal_status()}
+
+
+@app.post("/api/goal/{gid}/finish")
+def finish_goal(gid: str):
+    ledger.finish_goal(gid)
+    return {"ok": True}
+
+
+@app.get("/api/goals")
+def goals():
+    rows = db.q("SELECT g.*, (SELECT COALESCE(SUM(amount),0) FROM fund WHERE goal_id=g.id) saved FROM goals g "
+                "ORDER BY created DESC")
+    return {"goals": rows}
+
+
+@app.post("/api/fund")
+def fund(f: FundIn):
+    g = _need_goal()
+    amount = f.amount if f.direction == "add" else -f.amount
+    if f.direction == "take" and f.amount > g["saved"] + 0.001:
+        raise HTTPException(400, f"Your fund only has {engine.money(g['saved'])}.")
+    fid = ledger.move_fund(g["id"], amount, f.date, f.note)
+    return {"id": fid, "kind": "fund", "goal": engine.goal_status()}
+
+
+# ------------------------------------------------------------------ logging
+@app.post("/api/spending")
+def spending(s: SpendIn):
+    ids = ledger.add_spending([i.model_dump() for i in s.items])
+    db.set_setting("default_payment", s.items[-1].payment)
+    _mark_logged()
+    return {"ids": ids, "kind": "spend", "total": round(sum(i.amount for i in s.items), 2)}
+
+
+@app.post("/api/income")
+def income(i: IncomeIn):
+    iid = ledger.add_income(i.amount, i.date, i.note)
+    _mark_logged()
+    return {"id": iid, "kind": "income"}
+
+
+def _mark_logged():
+    row = db.one("SELECT * FROM daily WHERE date=?", (db.today().isoformat(),))
+    if row and row["answer"] is None and row["asked"]:
+        db.x("UPDATE daily SET answer='logged' WHERE date=?", (row["date"],))
+
+
+@app.delete("/api/entry/{kind}/{eid}")
+def delete_entry(kind: Literal["spend", "income", "fund"], eid: str):
+    row = ledger.delete(kind, eid)
+    if not row:
+        raise HTTPException(404, "That entry is already gone.")
+    return {"kind": kind, "row": row}
+
+
+@app.post("/api/entry/restore")
+def restore_entry(r: RestoreIn):
+    if not ledger.restore(r.kind, r.row):
+        raise HTTPException(400, "That entry can't be restored.")
+    return {"ok": True}
+
+
+@app.get("/api/activity")
+def activity():
+    return {"items": engine.activity(400)}
+
+
+# ------------------------------------------------------------------ insights and CSV
+@app.get("/api/insights")
+def insights():
+    today = db.today()
+    return {"spending": engine.spending_profile(today), "income": engine.income_profile(today),
+            "insights": sorted(engine.insights(today), key=_rank),
+            "imports": db.q("SELECT * FROM imports ORDER BY created DESC"),
+            "review": db.get_setting("review"), "goal": engine.goal_status(today)}
+
+
+@app.post("/api/import")
+async def import_csv(file: UploadFile = File(...), kind: Literal["bank", "card"] = Form("bank")):
+    raw = await file.read()
+    if len(raw) > 5_000_000:
+        raise HTTPException(400, "That file is too big. Export a few months at a time.")
+    try:
+        result = ledger.import_csv(raw, kind, file.filename or "upload.csv")
+    except ledger.ImportError_ as exc:
+        raise HTTPException(400, str(exc))
+    except Exception:
+        raise HTTPException(400, "BudgetWise couldn't read that file. Download your transactions as a CSV and try again.")
+    rev = await _review()
+    return {"result": result, "review": rev}
+
+
+@app.post("/api/review")
+async def refresh_review():
+    return {"review": await _review()}
+
+
+async def _review():
+    today = db.today()
+    findings = [i for i in engine.insights(today) if not i["id"].startswith("goal_")]
+    if not findings:
+        return None
+    rev = await ai.review(findings, engine.facts_for_ai(today))
+    rev["date"] = today.isoformat()
+    db.set_setting("review", rev)
+    return rev
+
+
+@app.get("/api/whatif")
+def whatif(category: str, percent: int = 25):
+    if category not in CATEGORIES or not 0 <= percent <= 100:
+        raise HTTPException(400, "Pick a category and a percent from 0 to 100.")
+    return engine.what_if(category, percent)
+
+
+# ------------------------------------------------------------------ typed messages and chat
+@app.post("/api/read")
+def read(t: TextIn):
+    """Read a typed sentence in plain code. Nothing is saved: the screen shows a form to confirm."""
+    return _read(t.text)
+
+
+def _read(text: str) -> dict:
+    today = db.today()
+    r = read_message(text, today, db.get_setting("default_payment", "account"))
+    if r["intent"] == "afford":
+        r["afford"] = engine.can_afford(r["amount"], today)
+    return r
+
+
+@app.get("/api/chat")
+def chat_history():
+    rows = db.q("SELECT * FROM chat ORDER BY created DESC, rowid DESC LIMIT 60")
+    import json
+    return {"messages": [{**r, "meta": json.loads(r["meta"]) if r["meta"] else None} for r in reversed(rows)]}
+
+
+@app.delete("/api/chat")
+def clear_chat():
+    db.x("DELETE FROM chat")
+    return {"ok": True}
+
+
+@app.post("/api/chat")
+async def chat(t: TextIn):
+    """One turn. Code reads the message first; only real questions go to the AI."""
+    import json
+    text = t.text.strip()
+    _chat_add("user", text)
+    check = guardrails.check_user_input(text)
+    if check.blocked:
+        reply = {"type": "text", "text": check.message, "source": "guardrail", "actions": []}
+        _chat_add("assistant", reply["text"], reply)
+        return reply
+    r = _read(text)
+    if r["intent"] == "afford":
+        a = r["afford"]
+        reply = {"type": "text", "text": a["text"], "source": "calculated", "afford": a,
+                 "actions": [{"label": "Log it as spending", "action": "log", "amount": a["amount"]},
+                             {"label": f"Add {engine.money(a['amount'])} to my fund instead", "action": "fund",
+                              "amount": a["amount"]}] if engine.active_goal() else []}
+    elif r["intent"] != "question":
+        reply = {"type": "draft", "draft": r, "text": _draft_text(r), "source": "calculated", "actions": []}
+    else:
+        history = db.q("SELECT role, text FROM chat ORDER BY created DESC, rowid DESC LIMIT 7")[1:][::-1]
+        out = await ai.answer(text, engine.facts_for_ai(), history)
+        reply = {"type": "text", "text": out["text"], "source": out["source"], "sources": out.get("sources", []),
+                 "seconds": out.get("seconds"), "actions": _actions_for(text) if out["source"] in ("ai", "guide") else []}
+        if out["source"] == "failed":
+            reply["actions"] = [{"label": "Try again", "action": "retry", "text": text}]
+    _chat_add("assistant", reply["text"], reply)
+    return reply
+
+
+def _draft_text(r: dict) -> str:
+    return {"spend": "Here's what I read. Check it and tap Save.",
+            "income": "Money in! Check it and tap Save.",
+            "fund_add": "Nice. Confirm and I'll add it to your fund.",
+            "fund_take": "Confirm and I'll take it out of your fund.",
+            "goal": "Here's the goal I read. Check it before saving.",
+            "unclear": "What was this amount for?"}.get(r["intent"], "Check this and tap Save.")
+
+
+def _actions_for(question: str) -> list[dict]:
+    """Next steps under an AI answer. Chosen by code from the topic, never by the model."""
+    low = question.lower()
+    acts = []
+    if any(w in low for w in ("spend", "spent", "food", "eat", "where", "category", "habit", "cut", "subscription")):
+        acts.append({"label": "See my spending", "to": "/insights"})
+    if any(w in low for w in ("save", "saving", "goal", "fund", "faster", "sooner", "reach")):
+        acts.append({"label": "Add to my fund", "action": "fund"})
+    if not acts:
+        acts = [{"label": "Add to my fund", "action": "fund"}, {"label": "Log spending", "action": "log"}]
+    return acts[:2]
+
+
+def _chat_add(role: str, text: str, meta: dict | None = None):
+    import json
+    db.x("INSERT INTO chat(id,role,text,meta,created) VALUES(?,?,?,?,?)",
+         (db.new_id(), role, text, json.dumps(meta, default=str) if meta else None, db.now()))
+
+
+# ------------------------------------------------------------------ daily message
+def daily_card(today: date) -> dict:
+    """One message a day. Code decides which kind:
+    - a question about yesterday, if nothing was logged for yesterday (asked once, never repeated)
+    - otherwise today's advice (written once a day and kept)"""
+    iso = today.isoformat()
+    row = db.one("SELECT * FROM daily WHERE date=?", (iso,))
+    if not row:
+        db.x("INSERT INTO daily(date, created) VALUES(?,?)", (iso, db.now()))
+        row = db.one("SELECT * FROM daily WHERE date=?", (iso,))
+    g = engine.active_goal()
+    yesterday = today - timedelta(days=1)
+    if (g and date.fromisoformat(g["created"][:10]) <= yesterday and row["answer"] is None
+            and not engine.logged_on(yesterday)):
+        if not row["asked"]:
+            db.x("UPDATE daily SET asked=1 WHERE date=?", (iso,))
+        return {"kind": "question", "date": yesterday.isoformat(), "day_text": engine.nice(yesterday),
+                "title": "Quick check-in", "message": f"Did you spend anything yesterday ({engine.nice(yesterday)})?"}
+    if row["advice"]:
+        import json
+        adv = json.loads(row["advice"])
+        # If the fact today's advice was about is no longer true (the first deposit was made,
+        # the goal got back on track), write a new one instead of showing old advice.
+        current = {i["id"] for i in engine.insights(today)}
+        if (adv.get("focus") is None and not current) or adv.get("focus") in current:
+            return {"kind": "advice", **adv, "source": row["advice_source"]}
+        db.x("UPDATE daily SET advice=NULL WHERE date=?", (iso,))
+    return {"kind": "advice", "pending": True}
+
+
+@app.get("/api/daily")
+def daily():
+    return daily_card(db.today())
+
+
+@app.post("/api/daily/answer")
+def daily_answer(a: DailyAnswer):
+    db.x("UPDATE daily SET answer=? WHERE date=?", (a.answer, db.today().isoformat()))
+    return daily_card(db.today())
+
+
+@app.post("/api/daily/advice")
+async def daily_advice(refresh: bool = False):
+    import json
+    today = db.today()
+    iso = today.isoformat()
+    daily_card(today)
+    row = db.one("SELECT * FROM daily WHERE date=?", (iso,))
+    if row["advice"] and not refresh:
+        return {"kind": "advice", **json.loads(row["advice"]), "source": row["advice_source"]}
+    focus = _pick_focus(today)
+    out = await ai.daily_advice(engine.facts_for_ai(today), focus)
+    action = _action_for_focus(focus)
+    adv = {"title": out["title"], "message": out["message"], "focus": focus["id"] if focus else None,
+           "action": action}
+    db.x("UPDATE daily SET advice=?, advice_source=? WHERE date=?", (json.dumps(adv), out["source"], iso))
+    return {"kind": "advice", **adv, "source": out["source"]}
+
+
+def _pick_focus(today: date) -> dict | None:
+    """Pick today's topic: the most important fact not used in the last 3 days."""
+    recent = db.get_setting("recent_focus", [])
+    cutoff = (today - timedelta(days=3)).isoformat()
+    used = {f for d, f in recent if d >= cutoff and d != today.isoformat()}
+    ins = sorted(engine.insights(today), key=_rank)
+    pick = next((i for i in ins if i["id"] not in used), ins[0] if ins else None)
+    if pick:
+        recent = [(d, f) for d, f in recent if d >= cutoff and d != today.isoformat()] + [(today.isoformat(), pick["id"])]
+        db.set_setting("recent_focus", recent)
+    return pick
+
+
+def _action_for_focus(focus: dict | None) -> dict | None:
+    if not focus:
+        return {"label": "Add to my fund", "action": "fund"}
+    if focus.get("idea") and focus["idea"].get("type") == "cut":
+        return {"label": "See what cutting it does", "to": f"/insights?whatif={focus['idea']['category']}"}
+    if focus["id"] == "goal_done":
+        return {"label": "Start a new goal", "to": "/you"}
+    if focus["id"] == "early":
+        return {"label": "Upload a statement", "to": "/insights"}
+    if focus["id"].startswith("goal_"):
+        return {"label": "Add to my fund", "action": "fund"}
+    return {"label": "See my spending", "to": "/insights"}
+
+
+# ------------------------------------------------------------------ profile and settings
+@app.get("/api/profile")
+def profile():
+    today = db.today()
+    sp = engine.spending_profile(today)
+    counts = {t: db.one(f"SELECT COUNT(*) n FROM {t}")["n"] for t in ("spending", "income", "fund", "imports")}
+    days_logged = db.one("SELECT COUNT(DISTINCT date) n FROM spending WHERE source LIKE 'manual%'")["n"]
+    return {"name": db.get_setting("name"), "default_payment": db.get_setting("default_payment", "account"),
+            "goal": engine.goal_status(today), "income": engine.income_profile(today),
+            "spending": {k: sp[k] for k in ("range_text", "flexible_per_week", "flexible_per_day", "categories",
+                                             "weekend_per_day", "weekday_per_day", "subscriptions", "entries")},
+            "counts": counts, "days_logged": days_logged, "ai": ai.status(),
+            "imports": db.q("SELECT * FROM imports ORDER BY created DESC"),
+            "goals": db.q("SELECT g.*, (SELECT COALESCE(SUM(amount),0) FROM fund WHERE goal_id=g.id) saved "
+                          "FROM goals g WHERE status!='active' ORDER BY created DESC")}
+
+
+@app.patch("/api/settings")
+def settings(s: SettingsIn):
+    if s.name is not None:
+        db.set_setting("name", s.name.strip() or None)
+    if s.default_payment:
+        db.set_setting("default_payment", s.default_payment)
+    return {"ok": True}
+
+
+@app.post("/api/parse-money")
+def parse_money_api(t: TextIn):
+    return parse_money(t.text)
+
+
+@app.post("/api/sample")
+def load_sample():
+    sample.load()
+    return {"ok": True}
+
+
+@app.post("/api/reset")
+def reset():
+    db.reset()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ the web app
+if (DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa(path: str):
+    target = DIST / path
+    if path and target.is_file() and DIST in target.resolve().parents:
+        return FileResponse(target)
+    index = DIST / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "The web app isn't built. Run: cd web && npm install && npm run build")
+    return FileResponse(index)

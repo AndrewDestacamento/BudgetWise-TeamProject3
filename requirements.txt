@@ -1,0 +1,9 @@
+# Only needed if you make a separate environment. The M4 project's venv already has all of these.
+fastapi
+uvicorn
+python-multipart
+openai-agents
+python-dotenv
+pydantic
+pytest
+httpx  # used by the tests
