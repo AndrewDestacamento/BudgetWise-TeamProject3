@@ -46,7 +46,7 @@ Notes:
 **To look around quickly**, click *Explore with a sample person* on the first screen. That loads
 Maya, a student who delivers for DoorDash and tutors, so her pay arrives at random times.
 
-**To try a statement upload**, go to Insights and use the two files in `samples/`:
+**To try a statement upload**, go to the Spending tab and use the two files in `samples/`:
 `sample_bank_checking.csv` (choose *Bank account*) and `sample_credit_card.csv` (choose
 *Credit card*).
 
@@ -77,9 +77,9 @@ Every row below is a real problem from the five M4 testing sessions.
 
 | What happened in testing | What v2 does |
 |---|---|
-| Setup made people pick a pay schedule. That does not fit gig or odd-job work. | There is no pay schedule. Money in is logged when it arrives, and the code works out the pattern by itself (weekly, every 2 weeks, monthly, or "whenever you get work"). |
+| Setup made people pick a pay schedule. That does not fit gig or odd-job work. | There is no pay schedule. Money in is logged whenever it arrives. |
 | Setup asked for an exact bank balance, which people did not know. | Setup asks three things only: what you are saving for, how much and by when (the date is optional), and what you have saved so far. $0 is fine. |
-| People wanted to put money in whenever they had it, not follow a plan. | "Add to fund" takes any amount on any day. The suggestions ("$8.13 a day", "$56.88 a week", "30% of every payment") are only suggestions. |
+| People wanted to put money in whenever they had it, not follow a plan. | "Add to fund" takes any amount on any day. The weekly plan is a target for the week, not a rule for each day. |
 | T05: "December 25th" and "12/25/2026" were rejected. | The code reads both. Every date field also has Today / Yesterday / a calendar. |
 | T02: "about 1900" was not understood. | Money boxes understand "about 1900", "$2,678" and "2.5k", and show you what they read. |
 | Two purchases in one sentence lost one of them. | "$20 on lunch and $4 on snacks" becomes two rows for you to confirm. |
@@ -93,15 +93,43 @@ Every row below is a real problem from the five M4 testing sessions.
 
 ## 4. The screens
 
-| Screen | What it does |
-|---|---|
-| **Home** | The goal card: saved so far, progress, your goal date, and the date you will actually reach it at your current pace. Then today's coaching, ways to get there, one box for typing anything, this week, what stands out, and recent entries. |
-| **Activity** | Everything you logged, with search, filters, delete and undo. |
-| **Insights** | The AI spending review, where your money went, "What if I cut back?" (shows how many days sooner you reach the goal), a day-by-day chart, top places, repeating charges, your money-in pattern, and CSV upload. |
-| **Coach** | Chat. If you type spending, income or a deposit, you get a card to confirm. "Can I afford…" is answered by code, with the effect on your goal. Real questions go to the AI. |
-| **You** | Edit or close your goal, see the patterns the app learned, change settings, and delete your data. |
+There are four tabs. Each one answers one question.
+
+| Tab | The question it answers | What is on it |
+|---|---|---|
+| **Home** | "Am I on track?" | Your goal: saved so far, out of how much, a progress bar, and **On track** or **Behind** with the reason. This week: how much you have added out of this week's plan. Today's tip from the AI coach with one button. One box for typing anything, and your recent entries. |
+| **Spending** | "Where does my money go?" | Pick a month. Totals, the AI review of that month (3 points), a category chart, a day-by-day chart, CSV upload for bank and card statements, and every entry with search, delete and undo. |
+| **Coach** | "What should I do?" | Chat with an AI that knows your real numbers. Type "$12 lunch" and you get a form to check. "Can I afford a $60 dinner?" is answered with what it means for your goal. |
+| **You** | "How do I change things?" | Edit or close your goal, your name, how you usually pay, load the sample person, delete your data. |
+
+**Small grey lines under the key numbers show the maths**, so anyone can check them. For example:
+_"Your weekly plan: $490.00 to go ÷ 13 weeks left, rounded up to the cent."_
 
 The design uses the same colours, fonts and header as the M4 app. Dark mode and phone layouts work.
+
+### Simplified for the expert panel
+
+After our own testing we cut everything that was a guess or hard to explain. Gone: the
+"you'll reach it on…" forecast, "days sooner", the what-if slider, weekday vs weekend, top
+places, repeating charges, and income patterns. A forecast built from two or three deposits
+was often wrong, and one wrong number makes people doubt the rest. What is left is all exact.
+
+---
+
+### The rules behind every number
+
+These are the only rules. Every one is in `bw/engine.py` and has a test with the answer worked
+out by hand.
+
+| Number | Rule | Example |
+|---|---|---|
+| **Weekly plan** | What was still to go when this week started, ÷ the weeks left. Rounded up to the cent. Weeks start on the day you made the goal. | $490.00 to go ÷ 13 weeks = **$37.70 a week** |
+| **Left this week** | Weekly plan − what you added this week. The plan does not change in the middle of a week. | $37.70 − $10.00 = **$27.70** |
+| **On track / Behind** | By now you would want: goal × days in finished weeks ÷ days in the whole goal. If you have saved at least that, you are on track. In week 1 you are never behind. | $500 × 7 ÷ 91 = $38.46. You have $10.00, so **$28.46 behind** |
+| **Spending a quarter less** | Only for everyday spending (food, shopping, gas…). Never for rent, bills, insurance, debt or school. | $360.56 ÷ 4 = **$90.14** |
+| **Compared with last month** | Only when the month is over and the month before is fully covered by your data. | |
+
+Money is rounded the normal way (half up) using exact decimals, so $0.125 becomes $0.13.
 
 ---
 
@@ -120,15 +148,17 @@ screenshot at 1520&times;950 to regenerate it._
 |---|---|---|
 | Reading amounts, dates and categories out of a typed sentence | Code (`bw/parse.py`) | Normal sentences broke the AI in testing |
 | Saving anything to the database | Checked forms only (`bw/api.py` → `bw/ledger.py`) | You always see and confirm what gets saved |
-| Every number on screen (pace, goal date, options, insights) | Code (`bw/engine.py`) | Numbers have to be right every time |
+| Every number on screen (weekly plan, on track, spending totals) | Code (`bw/engine.py`) | Numbers have to be right every time |
 | The daily message, chat answers, the spending review | AI (`bw/ai.py`), read-only | This is where an AI actually helps |
 | The buttons under an AI answer | Code | So the AI cannot lead you in circles |
 
 ### The three agents (OpenAI Agents SDK on NRP, same setup as M4)
 
-- **Coach** writes the daily message about one fact the code picked.
+- **Coach** writes the daily tip about one fact the code picked. It sees only the goal's name
+  and that one fact, so it cannot borrow an unrelated number.
 - **Advisor** answers questions in the chat, using your numbers plus our five budgeting guides.
-- **Reviewer** turns the findings from an uploaded statement into a short review.
+- **Reviewer** turns the code's findings for one month into a short review: one summary line and
+  three points. It is saved per month and rewritten if that month's numbers change.
 
 ### The safety nets around every AI call
 
@@ -158,10 +188,11 @@ Once a day, **code** decides which message you get:
 ..\venv\Scripts\python.exe -m pytest -q tests
 ```
 
-You should see **61 passed**. The tests cover:
+You should see **73 passed**. The tests cover:
 
 - the exact sentences that failed in testing (`test_parse.py`)
-- the money maths: pace, forecast, options, what-if (`test_engine.py`)
+- the money maths: weekly plan, on track / behind, month totals, rounding — every expected
+  answer worked out by hand (`test_engine.py`)
 - CSV import: duplicates, card payments, matching what you typed (`test_import.py`)
 - the API checks, the daily message, undo (`test_api.py`)
 - the AI safety nets, using a fake model so no network is used (`test_ai.py`)
@@ -220,7 +251,7 @@ prompts are never sent to the browser and never stored in the database; they onl
 ```
 run.py              starts the app
 bw/api.py           the web API and the daily-message rules
-bw/engine.py        all the money maths and the insights
+bw/engine.py        all the money maths: goal, weekly plan, on track, month totals
 bw/ledger.py        every write to the database, including CSV import
 bw/parse.py         reads typed sentences into pre-filled forms (no AI)
 bw/ai.py            the Coach, Advisor and Reviewer agents and their safety nets
@@ -235,7 +266,7 @@ bw/knowledge.py     keyword search over the five budgeting guides in knowledge/
 web/                the React app (same stack and design as M4)
 web/dist/           the built app, committed so it runs without Node
 samples/            a bank CSV and a credit-card CSV for trying uploads
-tests/              61 tests
+tests/              73 tests
 data/               your own data, made on first run and never committed
 logs/               the developer log, when it is on. Never committed
 ```

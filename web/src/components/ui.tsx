@@ -1,18 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  AlertTriangle,
-  CalendarDays,
-  CheckCircle2,
-  CreditCard,
-  Receipt,
-  Repeat,
-  Shield,
-  Target,
-  TrendingUp,
-  Waves,
-  type LucideIcon,
-} from "lucide-react";
-import type { Insight } from "@/lib/api";
 import { cn, money } from "@/lib/format";
 
 export function Logo({ className = "" }: { className?: string }) {
@@ -68,43 +54,6 @@ export function Progress({ percent, className = "", tone = "forest" }: { percent
       <div className={cn("h-full origin-left rounded-full animate-grow", bar)}
         style={{ width: `${Math.max(percent > 0 ? 2 : 0, Math.min(percent, 100))}%` }} />
     </div>
-  );
-}
-
-const ICONS: Record<string, LucideIcon> = {
-  alert: AlertTriangle, "trending-up": TrendingUp, repeat: Repeat, target: Target, receipt: Receipt,
-  wave: Waves, check: CheckCircle2, shield: Shield, calendar: CalendarDays, card: CreditCard,
-};
-export const TONE: Record<Insight["severity"], string> = {
-  high: "text-berry bg-berry-soft",
-  medium: "text-marigold bg-marigold-soft",
-  low: "text-sky bg-sky/10",
-  good: "text-forest bg-forest-soft",
-};
-
-export function InsightIcon({ i, size = 18 }: { i: Insight; size?: number }) {
-  const Icon = ICONS[i.icon] ?? AlertTriangle;
-  return (
-    <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-xl", TONE[i.severity])}>
-      <Icon size={size} />
-    </span>
-  );
-}
-
-export function InsightList({ items, empty }: { items: Insight[]; empty?: string }) {
-  if (!items.length) return <p className="text-muted">{empty ?? "Nothing stands out yet. Log a few days or upload a statement."}</p>;
-  return (
-    <ul className="divide-y divide-line">
-      {items.map((i) => (
-        <li key={i.id} className="flex gap-3.5 py-3.5 first:pt-0 last:pb-0">
-          <InsightIcon i={i} />
-          <div className="min-w-0">
-            <p className="font-semibold leading-snug">{i.title}</p>
-            <p className="num mt-0.5 text-[0.9rem] text-muted">{i.detail}</p>
-          </div>
-        </li>
-      ))}
-    </ul>
   );
 }
 

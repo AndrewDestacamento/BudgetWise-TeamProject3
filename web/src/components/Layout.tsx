@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, House, MessageCircle, Moon, ReceiptText, Sun, UserRound } from "lucide-react";
+import { House, MessageCircle, Moon, ReceiptText, Sun, UserRound } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/format";
 import { Logo } from "./ui";
 
 const NAV = [
   { to: "/", label: "Home", icon: House, end: true },
-  { to: "/activity", label: "Activity", icon: ReceiptText },
-  { to: "/insights", label: "Insights", icon: BarChart3 },
+  { to: "/spending", label: "Spending", icon: ReceiptText },
   { to: "/coach", label: "Coach", icon: MessageCircle },
   { to: "/you", label: "You", icon: UserRound },
 ];
@@ -81,7 +80,7 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Main">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Main">
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end}
             className={({ isActive }) => cn("flex flex-col items-center gap-0.5 py-2.5 text-[0.72rem] font-medium text-muted", isActive && "text-forest")}>

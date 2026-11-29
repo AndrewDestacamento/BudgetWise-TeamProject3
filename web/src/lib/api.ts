@@ -1,42 +1,31 @@
 // Typed calls to the BudgetWise v2 API. Every number shown in the app comes from these.
 
-export type Option = {
-  amount: number | null;
-  percent?: number;
-  every_days: number | null;
-  label: string;
-  finish: string;
-  finish_text: string;
-};
-
 export type Goal = {
   id: string;
   name: string;
   why: string | null;
   target: number;
   saved: number;
-  remaining: number;
+  to_go: number;
   percent: number;
+  created: string;
   deadline: string | null;
   deadline_text: string | null;
   days_left: number | null;
-  pace: { window_days: number; added: number; deposits: number; per_day: number; per_week: number };
-  forecast: string | null;
-  forecast_text: string | null;
-  state: "done" | "not_started" | "past_deadline" | "behind" | "on_track" | "moving";
-  created: string;
-  options: Option[];
-  boost: { extra_per_week: number; days_sooner: number; new_finish_text: string } | null;
-};
-
-export type Insight = {
-  id: string;
-  severity: "high" | "medium" | "good" | "low";
-  icon: string;
-  title: string;
-  detail: string;
-  numbers: Record<string, unknown>;
-  idea: { type: string; category: string; percent: number; per_week: number; days_sooner: number | null } | null;
+  state: "done" | "no_date" | "past_deadline" | "on_track" | "behind";
+  week: {
+    number: number;
+    of: number | null;
+    start: string;
+    end: string;
+    dates: string;
+    added: number;
+    plan: number | null;
+    left: number | null;
+    done: boolean;
+    math: string | null;
+  };
+  schedule: { expected: number; behind_by: number; finished_weeks: number; math: string } | null;
 };
 
 export type Action = { label: string; action?: "fund" | "log" | "retry"; to?: string; amount?: number; text?: string };
@@ -65,16 +54,11 @@ export type Week = {
   days: { date: string; label: string; amount: number; future: boolean }[];
 };
 
-export type Cat = { id: string; label: string; amount: number; share: number; flexible: boolean };
-
 export type Home = {
   goal: Goal | null;
   daily: Daily;
-  week: Week;
   quick: { note: string; category: string; amount: number }[];
-  insights: Insight[];
   recent: Entry[];
-  spending: { per_week: number | null; range_text: string; entries: number; enough: boolean; days: number; categories: Cat[] };
 };
 
 export type DraftItem = {
@@ -107,40 +91,28 @@ export type ChatReply = {
 
 export type ChatMsg = { id: string; role: "user" | "assistant"; text: string; meta: ChatReply | null; created: string };
 
-export type Spending = {
+export type Cat = { id: string; label: string; amount: number; share: number; everyday: boolean };
+
+export type Month = {
+  month: string;
+  label: string;
+  name: string;
+  is_current: boolean;
   start: string;
   end: string;
-  days: number;
-  shifted: boolean;
-  enough: boolean;
-  range_text: string;
-  entries: number;
+  range: string;
   total: number;
-  flexible_total: number;
-  flexible_per_day: number | null;
-  flexible_per_week: number | null;
+  count: number;
   categories: Cat[];
-  top_flexible: string | null;
-  weekend_per_day: number | null;
-  weekday_per_day: number | null;
-  merchants: { name: string; amount: number; count: number; category: string }[];
-  daily: { date: string; amount: number }[];
-  subscriptions: { name: string; amount: number; category: string; last: string }[];
+  top: Cat | null;
+  top_everyday: Cat | null;
+  biggest: { title: string; amount: number; date: string; date_text: string } | null;
+  frequent: { name: string; count: number; amount: number } | null;
+  previous: { month: string; label: string; total: number; change: number } | null;
+  days: { date: string; day: number; amount: number }[];
   card_payments: number;
   has_card_import: boolean;
-};
-
-export type Income = {
-  entries: number;
-  total?: number;
-  per_week: number | null;
-  slowest_week: number | null;
-  best_week: number | null;
-  pattern: string;
-  typical_payment: number | null;
-  last_date: string | null;
-  days_since_last: number | null;
-  weeks: number[];
+  money_in: { total: number; count: number };
 };
 
 export type Import = {
@@ -155,15 +127,15 @@ export type Import = {
   created: string;
 };
 
-export type Review = { summary: string; points: string[]; source: string; date: string } | null;
+export type Review = { summary: string; points: string[]; source: string; date: string; month: string } | null;
 
-export type Insights = {
-  spending: Spending;
-  income: Income;
-  insights: Insight[];
-  imports: Import[];
+export type SpendingPage = {
+  month: string;
+  months: { id: string; label: string }[];
+  summary: Month;
+  entries: Entry[];
   review: Review;
-  goal: Goal | null;
+  imports: Import[];
 };
 
 export type State = {
@@ -201,8 +173,7 @@ const post = <T,>(path: string, body?: unknown) =>
 export const api = {
   state: () => call<State>("/state"),
   home: () => call<Home>("/home"),
-  activity: () => call<{ items: Entry[] }>("/activity"),
-  insights: () => call<Insights>("/insights"),
+  spending: (month?: string) => call<SpendingPage>(`/spending${month ? `?month=${month}` : ""}`),
   profile: () => call<any>("/profile"),
   createGoal: (g: { name: string; target: number; deadline: string | null; saved: number; why?: string | null }) =>
     post<{ goal: Goal }>("/goal", g),
@@ -226,13 +197,9 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("kind", kind);
-    return call<{ result: any; review: Review }>("/import", { method: "POST", body: fd });
+    return call<{ result: any; month: string | null }>("/import", { method: "POST", body: fd });
   },
-  review: () => post<{ review: Review }>("/review"),
-  whatIf: (category: string, percent: number) =>
-    call<{ per_week: number; per_month: number; days_sooner: number | null; new_finish_text: string | null; current_finish_text: string | null; label: string }>(
-      `/whatif?category=${category}&percent=${percent}`,
-    ),
+  review: (month: string) => post<{ review: Review }>(`/review?month=${month}`),
   settings: (s: { name?: string; default_payment?: string }) =>
     call("/settings", { method: "PATCH", body: JSON.stringify(s) }),
   parseMoney: (text: string) => post<{ amount: number | null; approx: boolean }>("/parse-money", { text }),

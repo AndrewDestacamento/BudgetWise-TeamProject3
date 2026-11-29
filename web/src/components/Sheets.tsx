@@ -99,10 +99,10 @@ function FundSheet({ opts, onClose }: { opts: FundOpts; onClose: () => void }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const value = parseAmount(amt);
-  const suggested: number[] = Array.from(new Set<number>([
-    ...(goal?.options ?? []).filter((o: any) => o.amount && o.every_days !== 3).map((o: any) => o.amount as number),
-    5, 10, 20, 50,
-  ])).slice(0, 5);
+  const firstChoice: number[] = [];
+  if (goal?.state === "behind" && goal.schedule?.behind_by) firstChoice.push(goal.schedule.behind_by);
+  if (goal?.week?.left) firstChoice.push(goal.week.left);
+  const suggested: number[] = Array.from(new Set<number>([...firstChoice, 10, 20, 50])).slice(0, 5);
 
   const save = async () => {
     if (!value) return setErr("Type an amount.");

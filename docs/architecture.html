@@ -56,7 +56,7 @@
       <b class="t">You</b><span class="s">&ldquo;$20 on lunch and $4 on snacks&rdquo;<br/>&ldquo;can I afford $60?&rdquo;</span>
     </div>
     <div class="b code" style="left:60px; top:242px; width:318px; height:60px">
-      <b class="t">React web app</b><span class="s">Home &middot; Activity &middot; Insights &middot; Coach &middot; You</span>
+      <b class="t">React web app</b><span class="s">Home &middot; Spending &middot; Coach &middot; You</span>
     </div>
     <div class="b code" style="left:60px; top:314px; width:318px; height:60px">
       <b class="t">FastAPI server</b><span class="s"><code>bw/api.py</code> &middot; checks every field</span>
@@ -75,13 +75,13 @@
       <div class="ct"><b>2 &middot; Three agents</b> &nbsp;NRP <code>gpt-oss</code></div>
     </div>
     <div class="b agent" style="left:430px; top:154px; width:310px; height:104px">
-      <b class="t">Coach</b><span class="s">Writes today&rsquo;s one message.<br/>Code picks which fact it is about.<span class="pat">once a day &middot; fixed JSON shape</span></span>
+      <b class="t">Coach</b><span class="s">Writes today&rsquo;s one tip. Code picks<br/>the fact; it sees only that fact.<span class="pat">once a day &middot; fixed JSON shape</span></span>
     </div>
     <div class="b agent" style="left:430px; top:276px; width:310px; height:104px">
       <b class="t">Advisor</b><span class="s">Answers your questions in the chat,<br/>using your numbers and the guides.<span class="pat">one call, then the answer is checked</span></span>
     </div>
     <div class="b agent" style="left:430px; top:398px; width:310px; height:104px">
-      <b class="t">Reviewer</b><span class="s">Turns an uploaded statement into<br/>a short spending review.<span class="pat">after a CSV upload</span></span>
+      <b class="t">Reviewer</b><span class="s">Turns one month&rsquo;s findings into<br/>a short spending review.<span class="pat">once per month &middot; rewritten if it changes</span></span>
     </div>
     <div class="b agent" style="left:430px; top:556px; width:310px; height:140px; background:#f8f7ff; border-style:dashed">
       <b class="t">No tools at all</b><span class="s">In M4 the Bookkeeper had 10 write tools and the agents called an MCP server. Here the model is handed a page of text and writes words back.<br/><b>It cannot save, change or delete anything.</b></span>
@@ -91,10 +91,10 @@
       <div class="ct"><b>3 &middot; Numbers &amp; records</b> &nbsp;Python, never the model</div>
     </div>
     <div class="b tool" style="left:806px; top:150px; width:382px; height:124px">
-      <b class="t">What the model is given</b><span class="s lst">&bull; <b>The fact sheet</b> &mdash; your goal, pace, spending<br/>&nbsp;&nbsp;&nbsp;and income, amounts written out ($5.50)<br/>&bull; <b>The guides that match</b> &mdash; 5 CFPB and Penn<br/>&nbsp;&nbsp;&nbsp;State files, keyword search <span class="g">(no ChromaDB)</span></span>
+      <b class="t">What the model is given</b><span class="s lst">&bull; <b>The fact sheet</b> &mdash; your goal, this week's plan,<br/>&nbsp;&nbsp;&nbsp;spending, amounts written out ($5.50)<br/>&bull; <b>The guides that match</b> &mdash; 5 CFPB and Penn<br/>&nbsp;&nbsp;&nbsp;State files, keyword search <span class="g">(no ChromaDB)</span></span>
     </div>
     <div class="b tool" style="left:806px; top:294px; width:382px; height:126px">
-      <b class="t">Money engine &nbsp;<code>bw/engine.py</code></b><span class="s">Every number you see. How fast the fund is growing, the date you will actually reach the goal, the ways to get there, &ldquo;what if I cut back&rdquo;, and the insights.</span>
+      <b class="t">Money engine &nbsp;<code>bw/engine.py</code></b><span class="s">Every number you see. The weekly plan, on track or behind (with the maths shown), and each month&rsquo;s totals and findings. Simple rules, each one tested by hand.</span>
     </div>
     <div class="b store" style="left:806px; top:440px; width:382px; height:96px">
       <b class="t">SQLite &nbsp;<code>data/budgetwise.db</code></b><span class="s">Your goal, your fund, spending and money in.<br/>One file on your computer. Git-ignored.</span>

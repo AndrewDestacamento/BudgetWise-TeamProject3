@@ -6,8 +6,7 @@ import { SheetsProvider } from "@/components/Sheets";
 import { Logo } from "@/components/ui";
 import Welcome from "@/pages/Welcome";
 import Home from "@/pages/Home";
-import Activity from "@/pages/Activity";
-import Insights from "@/pages/Insights";
+import Spending from "@/pages/Spending";
 import Coach from "@/pages/Coach";
 import Profile from "@/pages/Profile";
 
@@ -36,8 +35,9 @@ export default function App() {
         <Route path="/welcome" element={<Welcome />} />
         <Route element={<Layout />}>
           <Route index element={<Home />} />
-          <Route path="/activity" element={<Activity />} />
-          <Route path="/insights" element={<Insights />} />
+          <Route path="/spending" element={<Spending />} />
+          <Route path="/activity" element={<Navigate to="/spending" replace />} />
+          <Route path="/insights" element={<Navigate to="/spending" replace />} />
           <Route path="/coach" element={<Coach />} />
           <Route path="/you" element={<Profile />} />
           <Route path="*" element={<Navigate to="/" replace />} />

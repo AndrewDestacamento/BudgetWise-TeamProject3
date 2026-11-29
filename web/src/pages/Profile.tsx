@@ -4,18 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bot, CreditCard, Database, Flag, Landmark, Trophy, Users } from "lucide-react";
 import { api } from "@/lib/api";
-import { CatIcon } from "@/lib/categories";
 import { cn, longDay, money } from "@/lib/format";
 import { Card, MoneyField, Progress, Skeleton, addDays, parseAmount } from "@/components/ui";
 import { useToday } from "@/components/Sheets";
 
-const PATTERN: Record<string, string> = {
-  weekly: "Paid every week",
-  every_2_weeks: "Paid every 2 weeks",
-  monthly: "Paid once a month",
-  irregular: "Paid whenever you get work (it changes week to week)",
-  unknown: "Not enough money-in logged yet to see a pattern",
-};
 
 export default function Profile() {
   const { data, isLoading } = useQuery({ queryKey: ["profile"], queryFn: api.profile });
@@ -23,14 +15,13 @@ export default function Profile() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="eyebrow">You</p>
-        <h1 className="text-[1.9rem] font-bold leading-tight">What BudgetWise knows about you</h1>
-        <p className="text-muted">Everything here comes from what you entered or uploaded. You can change any of it.</p>
+        <p className="eyebrow">Goal and settings</p>
+        <h1 className="text-[1.9rem] font-bold leading-tight">You</h1>
+        <p className="text-muted">Your goal, your settings and your data. You can change any of it.</p>
       </div>
       <div className="grid items-start gap-5 lg:grid-cols-12">
         <div className="space-y-5 lg:col-span-7">
           {data.goal && <GoalEditor g={data.goal} />}
-          <Habits data={data} />
           {data.goals.length > 0 && (
             <Card title="Past goals">
               <ul className="space-y-2">
@@ -126,55 +117,6 @@ function GoalEditor({ g }: { g: any }) {
   );
 }
 
-function Habits({ data }: { data: any }) {
-  const sp = data.spending;
-  const inc = data.income;
-  return (
-    <Card title="Your patterns">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl bg-sunken/60 p-4">
-          <p className="eyebrow">Money in</p>
-          <p className="mt-1 font-semibold">{PATTERN[inc.pattern] ?? PATTERN.unknown}</p>
-          {inc.entries > 0 && (
-            <p className="num mt-1 text-[0.9rem] text-muted">About {money(inc.per_week)} a week. Slowest week {money(inc.slowest_week)}.</p>
-          )}
-        </div>
-        <div className="rounded-2xl bg-sunken/60 p-4">
-          <p className="eyebrow">Everyday spending</p>
-          {sp.entries ? (
-            <>
-              <p className="num mt-1 font-semibold">About {money(sp.flexible_per_week)} a week</p>
-              <p className="num mt-1 text-[0.9rem] text-muted">Weekends {money(sp.weekend_per_day)}/day, weekdays {money(sp.weekday_per_day)}/day</p>
-            </>
-          ) : (
-            <p className="mt-1 text-muted">Nothing logged yet</p>
-          )}
-        </div>
-      </div>
-      {sp.categories.length > 0 && (
-        <>
-          <p className="eyebrow mt-5">Top categories ({sp.range_text})</p>
-          <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-            {sp.categories.slice(0, 6).map((c: any) => (
-              <li key={c.id} className="flex items-center gap-2.5">
-                <CatIcon id={c.id} size={13} />
-                <span className="flex-1 truncate text-[0.92rem]">{c.label}</span>
-                <span className="num text-[0.92rem] font-semibold">{money(c.amount)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {sp.subscriptions.length > 0 && (
-        <>
-          <p className="eyebrow mt-5">Repeating charges</p>
-          <p className="num mt-1 text-[0.92rem] text-muted">{sp.subscriptions.map((s: any) => `${s.name} ${money(s.amount)}`).join(" · ")}</p>
-        </>
-      )}
-    </Card>
-  );
-}
-
 function Settings({ data }: { data: any }) {
   const qc = useQueryClient();
   const [name, setName] = useState(data.name ?? "");
@@ -224,7 +166,6 @@ function DataCard({ data }: { data: any }) {
         <li className="flex justify-between"><span className="text-muted">Money-in entries</span><span className="font-semibold">{c.income}</span></li>
         <li className="flex justify-between"><span className="text-muted">Fund deposits and withdrawals</span><span className="font-semibold">{c.fund}</span></li>
         <li className="flex justify-between"><span className="text-muted">Statements uploaded</span><span className="font-semibold">{c.imports}</span></li>
-        <li className="flex justify-between"><span className="text-muted">Days you logged by hand</span><span className="font-semibold">{data.days_logged}</span></li>
       </ul>
       <p className="mt-4 text-[0.82rem] text-muted">Stored in one file on this computer (data/budgetwise.db). Nothing is sent anywhere except the short summary the AI coach reads.</p>
       <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">

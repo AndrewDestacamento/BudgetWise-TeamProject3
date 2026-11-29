@@ -30,8 +30,9 @@ def test_card_payment_is_not_spending():
     ledger.import_csv(_bank(), "bank", "bank.csv")
     row = db.one("SELECT * FROM spending WHERE merchant LIKE 'PAYMENT TO CHASE CARD%'")
     assert row["category"] == "transfer"
-    sp = engine.spending_profile()
-    assert all(c["id"] != "transfer" for c in sp["categories"])
+    nov = engine.month_summary("2026-11")
+    assert all(c["id"] != "transfer" for c in nov["categories"])
+    assert nov["card_payments"] == 250.0
 
 
 def test_card_import_skips_payments_and_refunds():

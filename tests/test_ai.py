@@ -54,8 +54,12 @@ def test_chat_guardrail_blocks_before_model(fake):
 
 
 def test_review_fallback_without_ai():
-    out = asyncio.run(ai.review([{"id": "top_dining", "title": "Dining", "detail": "$1.00"}], FACTS))
-    assert out["source"] == "calculated" and out["points"]
+    findings = [{"id": "total", "title": "$90.00 spent in November", "detail": "Across 3 purchases."},
+                {"id": "top_everyday", "title": "Dining was the biggest", "detail": "$90.00."}]
+    out = asyncio.run(ai.review(findings, FACTS))
+    assert out["source"] == "calculated"
+    assert out["summary"] == "$90.00 spent in November. Across 3 purchases."
+    assert out["points"] == ["Dining was the biggest. $90.00."]
 
 
 def test_amounts_always_show_cents(fake):
@@ -63,8 +67,8 @@ def test_amounts_always_show_cents(fake):
     gid = ledger.create_goal("Trip", 500, "2027-02-27")
     ledger.move_fund(gid, 5.5, "2026-11-26")
     facts = engine.facts_for_ai()
-    assert facts["goal"]["saved"] == "$5.50" and facts["goal"]["remaining"] == "$494.50"
-    fake.append("You have $5.5 saved, $494.5 to go, 1 % of the way. This week: $0.0.")
+    assert facts["goal"]["saved"] == "$5.50" and facts["goal"]["still_to_go"] == "$494.50"
+    fake.append("You have $5.5 saved, $494.5 to go, 1 % of the way.")
     out = asyncio.run(ai.answer("how am I doing?", facts, []))
     assert out["source"] == "ai"
-    assert "$5.50" in out["text"] and "$494.50" in out["text"] and "$0.00" in out["text"] and "1%" in out["text"]
+    assert "$5.50" in out["text"] and "$494.50" in out["text"] and "1%" in out["text"]

@@ -24,12 +24,6 @@ from .parse import parse_money, read_message
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "web" / "dist"
 app = FastAPI(title="BudgetWise v2")
-SEVERITY = {"high": 0, "medium": 1, "good": 2, "low": 3}
-
-
-def _rank(i: dict) -> tuple:
-    """Most important first. Reaching the goal beats everything."""
-    return (0 if i["id"] == "goal_done" else 1, SEVERITY[i["severity"]])
 
 
 def _day(v: str | None) -> str:
@@ -158,18 +152,8 @@ def state():
 @app.get("/api/home")
 def home():
     today = db.today()
-    gs = engine.goal_status(today)
-    ins = sorted(engine.insights(today), key=_rank)
-    return {"goal": gs, "daily": daily_card(today), "week": engine.week_summary(today),
-            "quick": engine.quick_buttons(), "insights": ins[:3], "recent": engine.activity(6),
-            "spending": _home_spending(today)}
-
-
-def _home_spending(today):
-    sp = engine.spending_profile(today)
-    return {"per_week": sp["flexible_per_week"], "range_text": sp["range_text"], "entries": sp["entries"],
-            "enough": sp["enough"], "days": sp["days"],
-            "categories": sp["categories"][:5]}
+    return {"goal": engine.goal_status(today), "daily": daily_card(today),
+            "quick": engine.quick_buttons(), "recent": engine.activity(5)}
 
 
 # ------------------------------------------------------------------ goal and fund
@@ -264,14 +248,35 @@ def activity():
     return {"items": engine.activity(400)}
 
 
-# ------------------------------------------------------------------ insights and CSV
-@app.get("/api/insights")
-def insights():
+# ------------------------------------------------------------------ spending and CSV
+def _month_or_latest(month: str | None) -> str:
     today = db.today()
-    return {"spending": engine.spending_profile(today), "income": engine.income_profile(today),
-            "insights": sorted(engine.insights(today), key=_rank),
-            "imports": db.q("SELECT * FROM imports ORDER BY created DESC"),
-            "review": db.get_setting("review"), "goal": engine.goal_status(today)}
+    months = engine.months_with_data(today)
+    if month:
+        try:
+            engine.month_label(month)
+            if len(month) != 7 or month[4] != "-":
+                raise ValueError
+        except (ValueError, IndexError):
+            raise HTTPException(400, "Pick a month like 2026-11.")
+        return month
+    return months[0] if months else f"{today:%Y-%m}"
+
+
+@app.get("/api/spending")
+def spending_page(month: str | None = None):
+    today = db.today()
+    m = _month_or_latest(month)
+    months = engine.months_with_data(today)
+    if m not in months:
+        months = sorted(set(months) | {m}, reverse=True)
+    review = db.get_setting(f"review:{m}")
+    if review and review.get("sig") != _findings_sig(engine.review_findings(m, today)):
+        review = None          # the month's numbers changed since it was written, so write it again
+    return {"month": m, "months": [{"id": x, "label": engine.month_label(x)} for x in months],
+            "summary": engine.month_summary(m, today), "entries": engine.month_entries(m),
+            "review": review,
+            "imports": db.q("SELECT * FROM imports ORDER BY created DESC")}
 
 
 @app.post("/api/import")
@@ -285,34 +290,42 @@ async def import_csv(file: UploadFile = File(...), kind: Literal["bank", "card"]
         raise HTTPException(400, str(exc))
     except Exception:
         raise HTTPException(400, "BudgetWise couldn't read that file. Download your transactions as a CSV and try again.")
-    rev = await _review()
-    return {"result": result, "review": rev}
+    # the newest month in the file is the one people want to see first
+    month = (result.get("last_date") or "")[:7] or None
+    if month:
+        await _review(month)
+    return {"result": result, "month": month}
 
 
 @app.post("/api/review")
-async def refresh_review():
-    return {"review": await _review()}
+async def refresh_review(month: str | None = None):
+    return {"review": await _review(_month_or_latest(month))}
 
 
-async def _review():
+async def _review(month: str):
+    """The Reviewer sees only the findings for this month, the month's name and the goal's name."""
     today = db.today()
-    findings = [i for i in engine.insights(today) if not i["id"].startswith("goal_")]
+    findings = engine.review_findings(month, today)
     if not findings:
         return None
-    rev = await ai.review(findings, engine.facts_for_ai(today))
-    devlog.write("review", findings=[f["id"] for f in findings], source=rev["source"],
+    gs = engine.goal_status(today)
+    facts = {"month": engine.month_label(month), "goal": gs["name"] if gs else None}
+    rev = await ai.review(findings, facts)
+    devlog.write("review", month=month, findings=[f["id"] for f in findings], source=rev["source"],
                  model_calls=rev.pop("calls", None),
                  you_saw={"summary": rev["summary"], "points": rev["points"]}, seconds=rev.get("seconds"))
     rev["date"] = today.isoformat()
-    db.set_setting("review", rev)
+    rev["month"] = month
+    rev["sig"] = _findings_sig(findings)
+    db.set_setting(f"review:{month}", rev)
     return rev
 
 
-@app.get("/api/whatif")
-def whatif(category: str, percent: int = 25):
-    if category not in CATEGORIES or not 0 <= percent <= 100:
-        raise HTTPException(400, "Pick a category and a percent from 0 to 100.")
-    return engine.what_if(category, percent)
+def _findings_sig(findings: list[dict]) -> str:
+    """A fingerprint of the findings, so a review is rewritten when its numbers change."""
+    import hashlib
+    import json
+    return hashlib.sha1(json.dumps([(f["title"], f["detail"]) for f in findings]).encode()).hexdigest()[:12]
 
 
 # ------------------------------------------------------------------ typed messages and chat
@@ -396,7 +409,7 @@ def _actions_for(question: str) -> list[dict]:
     low = question.lower()
     acts = []
     if any(w in low for w in ("spend", "spent", "food", "eat", "where", "category", "habit", "cut", "subscription")):
-        acts.append({"label": "See my spending", "to": "/insights"})
+        acts.append({"label": "See my spending", "to": "/spending"})
     if any(w in low for w in ("save", "saving", "goal", "fund", "faster", "sooner", "reach")):
         acts.append({"label": "Add to my fund", "action": "fund"})
     if not acts:
@@ -433,7 +446,7 @@ def daily_card(today: date) -> dict:
         adv = json.loads(row["advice"])
         # If the fact today's advice was about is no longer true (the first deposit was made,
         # the goal got back on track), write a new one instead of showing old advice.
-        current = {i["id"] for i in engine.insights(today)}
+        current = {t["id"] for t in engine.tips(today)}
         if (adv.get("focus") is None and not current) or adv.get("focus") in current:
             return {"kind": "advice", **adv, "source": row["advice_source"]}
         db.x("UPDATE daily SET advice=NULL WHERE date=?", (iso,))
@@ -461,8 +474,13 @@ async def daily_advice(refresh: bool = False):
     if row["advice"] and not refresh:
         return {"kind": "advice", **json.loads(row["advice"]), "source": row["advice_source"]}
     focus = _pick_focus(today)
-    out = await ai.daily_advice(engine.facts_for_ai(today), focus)
-    action = _action_for_focus(focus)
+    # The Coach sees only today's one fact and the goal's name, so every number it can use
+    # is a number in that fact, with that fact's meaning.
+    gs = engine.goal_status(today)
+    seen = {"goal": {"name": gs["name"], "why": gs["why"]} if gs else None}
+    fact = {"title": focus["title"], "detail": focus["detail"]} if focus else None
+    out = await ai.daily_advice(seen, fact)
+    action = focus["action"] if focus else {"label": "Add to my fund", "action": "fund"}
     devlog.write("daily", fact_code_picked=focus["id"] if focus else None, source=out["source"],
                  model_calls=out.get("calls"), you_saw={"title": out["title"], "message": out["message"]},
                  seconds=out.get("seconds"))
@@ -473,44 +491,29 @@ async def daily_advice(refresh: bool = False):
 
 
 def _pick_focus(today: date) -> dict | None:
-    """Pick today's topic: the most important fact not used in the last 3 days."""
+    """Pick today's topic. A reached goal, a passed date or being behind always comes first.
+    Otherwise, the most important fact that wasn't the topic in the last 3 days."""
     recent = db.get_setting("recent_focus", [])
     cutoff = (today - timedelta(days=3)).isoformat()
     used = {f for d, f in recent if d >= cutoff and d != today.isoformat()}
-    ins = sorted(engine.insights(today), key=_rank)
-    pick = next((i for i in ins if i["id"] not in used), ins[0] if ins else None)
+    facts = engine.tips(today)
+    if facts and facts[0]["id"] in engine.GOAL_FIRST:
+        pick = facts[0]
+    else:
+        pick = next((f for f in facts if f["id"] not in used), facts[0] if facts else None)
     if pick:
         recent = [(d, f) for d, f in recent if d >= cutoff and d != today.isoformat()] + [(today.isoformat(), pick["id"])]
         db.set_setting("recent_focus", recent)
     return pick
 
 
-def _action_for_focus(focus: dict | None) -> dict | None:
-    if not focus:
-        return {"label": "Add to my fund", "action": "fund"}
-    if focus.get("idea") and focus["idea"].get("type") == "cut":
-        return {"label": "See what cutting it does", "to": f"/insights?whatif={focus['idea']['category']}"}
-    if focus["id"] == "goal_done":
-        return {"label": "Start a new goal", "to": "/you"}
-    if focus["id"] == "early":
-        return {"label": "Upload a statement", "to": "/insights"}
-    if focus["id"].startswith("goal_"):
-        return {"label": "Add to my fund", "action": "fund"}
-    return {"label": "See my spending", "to": "/insights"}
-
-
 # ------------------------------------------------------------------ profile and settings
 @app.get("/api/profile")
 def profile():
     today = db.today()
-    sp = engine.spending_profile(today)
     counts = {t: db.one(f"SELECT COUNT(*) n FROM {t}")["n"] for t in ("spending", "income", "fund", "imports")}
-    days_logged = db.one("SELECT COUNT(DISTINCT date) n FROM spending WHERE source LIKE 'manual%'")["n"]
     return {"name": db.get_setting("name"), "default_payment": db.get_setting("default_payment", "account"),
-            "goal": engine.goal_status(today), "income": engine.income_profile(today),
-            "spending": {k: sp[k] for k in ("range_text", "flexible_per_week", "flexible_per_day", "categories",
-                                             "weekend_per_day", "weekday_per_day", "subscriptions", "entries")},
-            "counts": counts, "days_logged": days_logged, "ai": ai.status(),
+            "goal": engine.goal_status(today), "counts": counts, "ai": ai.status(),
             "imports": db.q("SELECT * FROM imports ORDER BY created DESC"),
             "goals": db.q("SELECT g.*, (SELECT COALESCE(SUM(amount),0) FROM fund WHERE goal_id=g.id) saved "
                           "FROM goals g WHERE status!='active' ORDER BY created DESC")}
@@ -549,6 +552,8 @@ if (DIST / "assets").is_dir():
 
 @app.get("/{path:path}", include_in_schema=False)
 def spa(path: str):
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(404, "There is no such API endpoint.")
     target = DIST / path
     if path and target.is_file() and DIST in target.resolve().parents:
         return FileResponse(target)

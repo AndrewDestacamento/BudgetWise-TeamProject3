@@ -12,10 +12,10 @@ import { Dots } from "@/components/ui";
 import { useSheets, useUndo } from "@/components/Sheets";
 
 const SUGGESTIONS = [
-  "How can I reach my goal faster?",
+  "How am I doing on my goal?",
   "Where does most of my money go?",
   "Can I afford a $60 dinner this weekend?",
-  "I get paid at random times. How should I save?",
+  "How can I save a bit more each week?",
 ];
 
 export default function Coach() {
