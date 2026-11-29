@@ -38,7 +38,6 @@ export default function Welcome() {
   const [when, setWhen] = useState<string | null>(null);
   const [picked, setPicked] = useState("");
   const [saved, setSaved] = useState("0");
-  const [why, setWhy] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -65,7 +64,7 @@ export default function Welcome() {
     if (have > (tgt ?? 0)) return setErr("That's already more than your goal. Raise the goal amount first.");
     setBusy(true);
     try {
-      await api.createGoal({ name: name.trim(), target: tgt!, deadline, saved: have, why: why.trim() || null });
+      await api.createGoal({ name: name.trim(), target: tgt!, deadline, saved: have });
       await qc.invalidateQueries();
       nav("/", { replace: true });
     } catch (e) {
@@ -199,13 +198,9 @@ export default function Welcome() {
           {step === 2 && (
             <div className="animate-rise">
               <p className="eyebrow">Step 3 of 3 · {name}</p>
-              <h2 className="mt-1 text-[2rem] font-bold leading-tight">Why does this matter to you?</h2>
-              <p className="mt-1.5 text-muted">One line, and it's optional. Your coach will bring it up on the hard days.</p>
-              <input id="why" className="field mt-5" maxLength={140} value={why} onChange={(e) => setWhy(e.target.value)}
-                placeholder="So a slow week never means missing rent" />
-              <label className="label mt-8" htmlFor="saved">How much is in it so far?</label>
-              <p className="-mt-1 mb-2 text-[0.88rem] text-muted">Starting at $0 is completely fine.</p>
-              <MoneyField id="saved" value={saved} onChange={setSaved} large />
+              <h2 className="mt-1 text-[2rem] font-bold leading-tight">How much have you set aside for it so far?</h2>
+              <p className="mt-1.5 text-muted">Starting at $0 is completely fine.</p>
+              <div className="mt-5"><MoneyField id="saved" value={saved} onChange={setSaved} autoFocus large /></div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {[0, 25, 50, 100].map((v) => (
                   <button key={v} onClick={() => setSaved(String(v))} className={cn("pick num", have === v && "pick-on")}>{money(v, true)}</button>
