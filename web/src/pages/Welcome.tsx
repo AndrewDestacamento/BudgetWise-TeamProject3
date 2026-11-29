@@ -1,29 +1,31 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Car, CreditCard, Gift, Laptop, MessageCircle, PiggyBank, Plane, ReceiptText, Shield, Sparkles, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, MessageCircle, Package, PiggyBank, Plane, ReceiptText, Shield, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, longDay, money } from "@/lib/format";
 import { Logo, MoneyField, addDays, parseAmount } from "@/components/ui";
 import { useToday } from "@/components/Sheets";
 
+// Deliberately broad. Each name also has to read well in a sentence later, because it
+// becomes the goal's name: "Travel is behind schedule", "Add $20 to Savings".
 const GOALS: { name: string; icon: LucideIcon; hint: string }[] = [
-  { name: "Emergency fund", icon: Shield, hint: "A cushion for surprises" },
-  { name: "Christmas gifts", icon: Gift, hint: "Holidays without the stress" },
-  { name: "A trip", icon: Plane, hint: "Spring break, a visit home" },
-  { name: "A car", icon: Car, hint: "Down payment or repairs" },
-  { name: "New laptop", icon: Laptop, hint: "Or a phone, a console" },
-  { name: "Pay off a card", icon: CreditCard, hint: "Get out from under it" },
+  { name: "Savings", icon: PiggyBank, hint: "Building money up" },
+  { name: "Safety net", icon: Shield, hint: "For surprise costs" },
+  { name: "Travel", icon: Plane, hint: "A trip, a flight home" },
+  { name: "Something big", icon: Package, hint: "A car, a laptop, a move" },
+  { name: "Investing", icon: TrendingUp, hint: "Cash to invest later" },
 ];
 
 const WHEN = [
   { id: "1m", label: "1 month", days: 30 },
   { id: "3m", label: "3 months", days: 91 },
   { id: "6m", label: "6 months", days: 182 },
-  { id: "1y", label: "1 year", days: 365 },
   { id: "pick", label: "Pick a date", days: 0 },
-  { id: "none", label: "No date", days: 0 },
 ];
+const AMOUNTS = [250, 500, 1000, 5000];
+const dayCount = (from: string, to: string) =>
+  Math.round((Date.parse(to + "T12:00") - Date.parse(from + "T12:00")) / 86_400_000);
 
 export default function Welcome() {
   const nav = useNavigate();
@@ -40,15 +42,12 @@ export default function Welcome() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const christmas = (() => {
-    const y = Number(today.slice(0, 4));
-    const d = `${y}-12-25`;
-    return d > today ? d : `${y + 1}-12-25`;
-  })();
   const deadline =
-    when === "none" || !when ? null : when === "pick" ? picked || null : when === "xmas" ? christmas : addDays(today, WHEN.find((w) => w.id === when)!.days);
+    when === "none" || !when ? null : when === "pick" ? picked || null : addDays(today, WHEN.find((w) => w.id === when)!.days);
   const tgt = parseAmount(target);
   const have = parseAmount(saved) ?? 0;
+  const days = deadline ? dayCount(today, deadline) : 0;
+  const perWeek = tgt && days > 0 ? Math.ceil((tgt / days) * 7 * 100) / 100 : null;
 
   const next = () => {
     setErr("");
@@ -134,7 +133,7 @@ export default function Welcome() {
                 {GOALS.map((g) => {
                   const on = !custom && name === g.name;
                   return (
-                    <button key={g.name} onClick={() => { setName(g.name); setCustom(false); if (g.name === "Christmas gifts") setWhen("xmas"); }}
+                    <button key={g.name} onClick={() => { setName(g.name); setCustom(false); }}
                       className={cn("card flex items-start gap-3 p-4 text-left shadow-none transition-all hover:-translate-y-0.5 hover:border-forest/50",
                         on && "border-forest bg-forest-soft ring-1 ring-forest")}>
                       <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sunken text-forest", on && "bg-surface")}><g.icon size={19} /></span>
@@ -145,12 +144,16 @@ export default function Welcome() {
                     </button>
                   );
                 })}
+                <button onClick={() => { setCustom(true); setName(""); }}
+                  className={cn("card flex items-start gap-3 p-4 text-left shadow-none transition-all hover:-translate-y-0.5 hover:border-forest/50",
+                    custom && "border-forest bg-forest-soft ring-1 ring-forest")}>
+                  <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sunken text-marigold", custom && "bg-surface")}><Sparkles size={19} /></span>
+                  <span className="min-w-0">
+                    <span className="block font-semibold leading-tight">Something else</span>
+                    <span className="mt-0.5 block text-[0.82rem] text-muted">Name it yourself</span>
+                  </span>
+                </button>
               </div>
-              <button onClick={() => { setCustom(true); setName(""); }}
-                className={cn("card mt-3 flex w-full items-center gap-3 p-4 text-left shadow-none hover:border-forest/50", custom && "border-forest ring-1 ring-forest")}>
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-sunken text-marigold"><Sparkles size={19} /></span>
-                <span className="font-semibold">Something else</span>
-              </button>
               {custom && (
                 <input autoFocus className="field mt-3 h-12" placeholder="Name your goal, like “Concert tickets”" value={name}
                   maxLength={60} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && next()} />
@@ -163,38 +166,51 @@ export default function Welcome() {
               <p className="eyebrow">Step 2 of 3 · {name}</p>
               <h2 className="mt-1 text-[2rem] font-bold leading-tight">How much do you need?</h2>
               <div className="mt-5"><MoneyField value={target} onChange={setTarget} autoFocus large placeholder="1,000" /></div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {AMOUNTS.map((a) => (
+                  <button key={a} onClick={() => setTarget(String(a))} className={cn("pick num", tgt === a && "pick-on")}>{money(a, true)}</button>
+                ))}
+              </div>
               <h3 className="mt-8 text-[1.15rem] font-bold">By when?</h3>
               <p className="text-[0.92rem] text-muted">A date helps BudgetWise tell you if you're on track. It's optional.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {name === "Christmas gifts" && (
-                  <button onClick={() => setWhen("xmas")} className={cn("pick", when === "xmas" && "pick-on")}>Christmas</button>
-                )}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {WHEN.map((w) => (
                   <button key={w.id} onClick={() => setWhen(w.id)} className={cn("pick", when === w.id && "pick-on")}>{w.label}</button>
                 ))}
+                <button onClick={() => setWhen("none")}
+                  className={cn("px-2 py-2 text-[0.9rem] font-medium text-muted underline-offset-4 hover:text-ink hover:underline",
+                    when === "none" && "font-semibold text-forest underline")}>
+                  No date
+                </button>
               </div>
               {when === "pick" && (
                 <input type="date" className="field mt-3 w-auto" min={addDays(today, 1)} value={picked} onChange={(e) => setPicked(e.target.value)} />
               )}
-              {deadline && <p className="mt-3 text-[0.92rem] font-medium text-forest">Goal date: {longDay(deadline)}</p>}
+              {deadline && (
+                <p className="mt-4 rounded-2xl bg-forest-soft px-4 py-3 text-[0.95rem]">
+                  <span className="font-semibold text-forest">{longDay(deadline)}</span>
+                  {perWeek && <> &middot; that works out to about <span className="num font-semibold text-forest">{money(perWeek)} a week</span>.</>}
+                </p>
+              )}
+              {when === "none" && <p className="mt-4 text-[0.92rem] text-muted">No date set. BudgetWise will still show how fast you're going and when you'd get there.</p>}
             </div>
           )}
 
           {step === 2 && (
             <div className="animate-rise">
               <p className="eyebrow">Step 3 of 3 · {name}</p>
-              <h2 className="mt-1 text-[2rem] font-bold leading-tight">How much have you set aside for it so far?</h2>
-              <p className="mt-1.5 text-muted">Starting at $0 is completely fine.</p>
-              <div className="mt-5"><MoneyField value={saved} onChange={setSaved} large /></div>
+              <h2 className="mt-1 text-[2rem] font-bold leading-tight">Why does this matter to you?</h2>
+              <p className="mt-1.5 text-muted">One line, and it's optional. Your coach will bring it up on the hard days.</p>
+              <input id="why" className="field mt-5" maxLength={140} value={why} onChange={(e) => setWhy(e.target.value)}
+                placeholder="So a slow week never means missing rent" />
+              <label className="label mt-8" htmlFor="saved">How much is in it so far?</label>
+              <p className="-mt-1 mb-2 text-[0.88rem] text-muted">Starting at $0 is completely fine.</p>
+              <MoneyField id="saved" value={saved} onChange={setSaved} large />
               <div className="mt-3 flex flex-wrap gap-2">
                 {[0, 25, 50, 100].map((v) => (
                   <button key={v} onClick={() => setSaved(String(v))} className={cn("pick num", have === v && "pick-on")}>{money(v, true)}</button>
                 ))}
               </div>
-              <label className="label mt-8" htmlFor="why">Why does this matter to you? <span className="font-normal text-faint">(optional)</span></label>
-              <input id="why" className="field" maxLength={140} value={why} onChange={(e) => setWhy(e.target.value)}
-                placeholder="So a slow week never means missing rent" />
-              <p className="mt-1.5 text-[0.82rem] text-muted">Your coach will remind you of this on hard days.</p>
               {tgt && (
                 <div className="mt-6 rounded-2xl bg-forest-soft p-4 text-[0.95rem]">
                   <span className="font-semibold text-forest">{money(Math.max(0, tgt - have))}</span> to go for {name}

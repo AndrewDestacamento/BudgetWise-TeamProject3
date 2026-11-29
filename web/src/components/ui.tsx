@@ -129,11 +129,14 @@ export function MoneyField({ value, onChange, placeholder = "0.00", autoFocus, i
   );
 }
 
+/** Reads "about 1900", "$2,678", "2.5k". Returns null only when there is no number at all,
+ *  so a deliberate 0 (nothing set aside yet) is a real answer, not an error. Callers that
+ *  need a positive amount already treat 0 as missing. */
 export function parseAmount(text: string): number | null {
   const m = text.toLowerCase().replace(/,/g, "").match(/(\d+(?:\.\d{1,2})?)\s*(k\b)?/);
   if (!m) return null;
   const v = parseFloat(m[1]) * (m[2] ? 1000 : 1);
-  return v > 0 ? Math.round(v * 100) / 100 : null;
+  return v >= 0 ? Math.round(v * 100) / 100 : null;
 }
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
