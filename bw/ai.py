@@ -31,25 +31,33 @@ ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = float(os.getenv("BUDGETWISE_TIMEOUT", "40"))
 
 
-def load_env() -> str | None:
-    """Use this folder's .env, or fall back to the M4 project's .env (read only, never changed)."""
+def load_env() -> list[str]:
+    """Read settings from .env files: this folder first, then the folders above it.
+
+    Every one found is read, nearest first, and a setting already read wins. So a .env next to
+    this app can add or change one setting without hiding the M4 project's .env, which is where
+    the NRP key usually lives. Nothing is ever written back to them.
+    """
     try:
         from dotenv import load_dotenv
     except ImportError:
-        return None
-    # Look in this folder first, then in the folders above it. That finds the M4 project's
-    # .env whether this app sits inside the repo (prototype_v2/) or in a folder of its own.
+        return []
     candidates = [os.getenv("BUDGETWISE_ENV_FILE"), ROOT / ".env"]
     candidates += [parent / ".env" for parent in list(ROOT.parents)[:3]]
     candidates.append(ROOT.parent / "AI-Agent-Studio-Group-Project" / "TeamProject3_M4" / ".env")
+    used, seen = [], set()
     for c in candidates:
-        if c and Path(c).is_file():
-            load_dotenv(c, override=False)
-            return str(c)
-    return None
+        if not c:
+            continue
+        path = Path(c)
+        if path.is_file() and path.resolve() not in seen:
+            seen.add(path.resolve())
+            load_dotenv(path, override=False)
+            used.append(str(path))
+    return used
 
 
-ENV_FILE = load_env()
+ENV_FILES = load_env()
 MODEL = os.getenv("BUDGETWISE_MODEL") or os.getenv("NRP_MODEL") or "gpt-oss"
 _configured = False
 

@@ -26,10 +26,21 @@ cd C:\Users\erfig\Desktop\ai_agent_studio\AI-Agent-Studio-Group-Project\TeamProj
 
 Your browser opens on its own. Press **Ctrl+C** in PowerShell to stop it.
 
+It tells you what it found when it starts:
+
+```
+BudgetWise v2 is running at http://127.0.0.1:8020  (press Ctrl+C to stop)
+Settings read from C:\...\TeamProject3_M4\.env
+AI coach: on (gpt-oss)
+```
+
 Notes:
 - It uses the **venv we already have** for M4, so there is nothing new to install.
 - The web app is **already built** (`web/dist`), so you do not need Node to run it.
-- It reads the **NRP key from the M4 `.env`** in the repo root. It only reads it, never changes it.
+- **Settings come from `.env` files**: this folder first, then the folders above it, which is
+  where the M4 project's `.env` with the NRP key lives. Every one found is read and the nearest
+  wins, so a `.env` here can change one setting without hiding the key. They are only read,
+  never written to.
 - No key? The app still works. You get the calculated text instead of the AI's wording.
 
 **To look around quickly**, click *Explore with a sample person* on the first screen. That loads
@@ -163,15 +174,22 @@ You should see **61 passed**. The tests cover:
 Off unless you turn it on. When it is on, **every turn is written to one file**, so a whole
 test session can be read back afterwards.
 
-Turn it on for one run:
+Two ways to turn it on. Either add this line to a `.env` file (this folder's, or the M4 one in
+the repo root), which stays on until you change it:
+
+```
+BUDGETWISE_DEVLOG=1
+```
+
+Or set it for a single run, which is gone as soon as you close the window:
 
 ```powershell
 $env:BUDGETWISE_DEVLOG = "1"
 ..\venv\Scripts\python.exe run.py
 ```
 
-It prints `Developer log is ON` when it starts, and writes `logs/dev_turns.jsonl`, one line
-per turn:
+Either way it prints `Developer log: on` when it starts, and writes `logs/dev_turns.jsonl`,
+one line per turn:
 
 | In the line | What it tells you |
 |---|---|
@@ -189,7 +207,8 @@ grounding check caught it, and what you were shown instead.
 Chat turns that never reach the model (a typed purchase, "can I afford", a blocked message) are
 logged too, with no `model_calls`.
 
-To stop logging, close that PowerShell window. To clear the log, delete the `logs` folder.
+To stop logging, set it back to `0` (or remove the line) if you put it in `.env`, or just close
+that PowerShell window if you set it there. To clear the log, delete the `logs` folder.
 
 The file holds your own numbers and the prompts built from them, so it is **git-ignored**. The
 prompts are never sent to the browser and never stored in the database; they only go in this file.
