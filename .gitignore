@@ -11,6 +11,9 @@ data/
 *.db
 *.db-journal
 
+# The developer log. It holds your numbers and the prompts, so it stays on your computer.
+logs/
+
 # Node packages. Only needed if you want to rebuild the web app yourself.
 web/node_modules/
 web/*.tsbuildinfo

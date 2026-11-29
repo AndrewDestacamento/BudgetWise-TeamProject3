@@ -24,7 +24,7 @@ import re
 import time
 from pathlib import Path
 
-from . import guardrails, knowledge
+from . import devlog, guardrails, knowledge
 from .engine import money
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -90,6 +90,22 @@ async def _run(name: str, instructions: str, prompt: str, temperature: float = 0
     return str(result.final_output or "").strip()
 
 
+async def _call(name: str, instructions: str, prompt: str, temperature: float, calls: list) -> str:
+    """Run the model and keep a record of the call for the developer log."""
+    started = time.time()
+    note = {"agent": name, "prompt": prompt}
+    calls.append(note)
+    try:
+        reply = await _run(name, instructions, prompt, temperature)
+        note["reply"] = reply
+        return reply
+    except Exception as exc:
+        note["error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        note["seconds"] = round(time.time() - started, 2)
+
+
 def _json(text: str) -> dict | None:
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     m = re.search(r"\{.*\}", text, re.S)
@@ -151,58 +167,68 @@ async def daily_advice(facts: dict, focus: dict | None) -> dict:
     started = time.time()
     goal_name = (facts.get("goal") or {}).get("name") if isinstance(facts.get("goal"), dict) else None
     base = fallback_advice(focus, goal_name)
+    calls: list[dict] = []
     if not available():
-        return {**base, "source": "calculated", "seconds": 0}
+        return {**base, "source": "calculated", "seconds": 0, "calls": calls}
     evidence = [facts, focus or {}]
     prompt = json.dumps({"FACTS": facts, "FOCUS": focus}, default=str)
     try:
         for attempt in range(2):
-            out = _json(await _run("Coach", COACH, prompt, 0.4))
+            out = _json(await _call("Coach", COACH, prompt, 0.4, calls))
             if not out or not isinstance(out.get("title"), str) or not isinstance(out.get("message"), str):
+                calls[-1]["rejected"] = "not the JSON shape asked for"
                 prompt += "\n\nReply with ONLY the JSON shape."
                 continue
             bad = _bad_amounts(out["title"] + " " + out["message"], evidence)
             if bad:
+                calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(bad)
                 prompt += f"\n\nThese amounts are not in FACTS: {', '.join(bad)}. Use only amounts from FACTS."
                 continue
+            calls[-1]["accepted"] = True
             return {"title": tidy(out["title"])[:80], "message": _no_question(out["message"])[:500],
-                    "source": "ai", "seconds": round(time.time() - started, 1)}
+                    "source": "ai", "seconds": round(time.time() - started, 1), "calls": calls}
     except Exception:
         pass
-    return {**base, "source": "calculated", "seconds": round(time.time() - started, 1)}
+    return {**base, "source": "calculated", "seconds": round(time.time() - started, 1), "calls": calls}
 
 
 # ------------------------------------------------------------------ chat answers
 async def answer(question: str, facts: dict, history: list[dict]) -> dict:
     started = time.time()
+    calls: list[dict] = []
     check = guardrails.check_user_input(question)
     if check.blocked:
-        return {"text": check.message, "source": "guardrail", "sources": [], "seconds": 0}
+        return {"text": check.message, "source": "guardrail", "sources": [], "seconds": 0, "calls": calls}
     guides = knowledge.search(question, k=3)
     sources = sorted({g["title"] for g in guides})
     if not available():
         g = guides[0]
         return {"text": f"The AI coach is off right now, so here's the closest guide, \"{g['title']}\": {g['body']}",
-                "source": "guide", "sources": [g["title"]], "seconds": 0}
+                "source": "guide", "sources": [g["title"]], "seconds": 0, "calls": calls}
     recent = [{"role": h["role"], "text": h["text"][:400]} for h in history[-4:]]
     evidence = [facts, question, recent]
     prompt = json.dumps({"FACTS": facts, "GUIDANCE": guides, "RECENT_CHAT": recent, "QUESTION": question}, default=str)
     try:
-        text = await _run("Advisor", ADVISOR, prompt, 0.2)
+        text = await _call("Advisor", ADVISOR, prompt, 0.2, calls)
         bad = _bad_amounts(text, evidence)
         if bad:
-            text = await _run("Advisor", ADVISOR, prompt + f"\n\nYour last answer used amounts that are not in FACTS "
-                              f"({', '.join(bad)}). Answer again using only amounts from FACTS.", 0.0)
-            if _bad_amounts(text, evidence):
+            calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(bad)
+            text = await _call("Advisor", ADVISOR, prompt + f"\n\nYour last answer used amounts that are not in FACTS "
+                               f"({', '.join(bad)}). Answer again using only amounts from FACTS.", 0.0, calls)
+            still_bad = _bad_amounts(text, evidence)
+            if still_bad:
+                calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(still_bad)
                 raise ValueError("ungrounded twice")
         if not text.strip():
             raise ValueError("empty")
+        if calls:
+            calls[-1]["accepted"] = True
         return {"text": _no_question(text), "source": "ai", "sources": [t for t in sources if t.lower() in text.lower()],
-                "seconds": round(time.time() - started, 1)}
+                "seconds": round(time.time() - started, 1), "calls": calls}
     except Exception as exc:
         return {"text": "I couldn't get an answer from the AI just now. Your numbers are all saved. "
                         "Try asking again in a moment.", "source": "failed", "error": type(exc).__name__,
-                "sources": [], "seconds": round(time.time() - started, 1)}
+                "sources": [], "seconds": round(time.time() - started, 1), "calls": calls}
 
 
 # ------------------------------------------------------------------ statement review
@@ -219,26 +245,30 @@ def fallback_review(findings: list[dict], facts: dict) -> dict:
 async def review(findings: list[dict], facts: dict) -> dict:
     started = time.time()
     base = fallback_review(findings, facts)
+    calls: list[dict] = []
     if not available() or not findings:
-        return {**base, "source": "calculated", "seconds": 0}
+        return {**base, "source": "calculated", "seconds": 0, "calls": calls}
     evidence = [facts, findings]
     prompt = json.dumps({"FACTS": facts, "FINDINGS": findings}, default=str)
     try:
         for attempt in range(2):
-            out = _json(await _run("Reviewer", REVIEWER, prompt, 0.3))
+            out = _json(await _call("Reviewer", REVIEWER, prompt, 0.3, calls))
             if not out or not isinstance(out.get("summary"), str) or not isinstance(out.get("points"), list):
+                calls[-1]["rejected"] = "not the JSON shape asked for"
                 prompt += "\n\nReply with ONLY the JSON shape."
                 continue
             points = [p for p in out["points"] if isinstance(p, str)][:3]
             bad = _bad_amounts(out["summary"] + " " + " ".join(points), evidence)
             if bad:
+                calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(bad)
                 prompt += f"\n\nThese amounts are not in FACTS or FINDINGS: {', '.join(bad)}."
                 continue
+            calls[-1]["accepted"] = True
             return {"summary": tidy(out["summary"]), "points": [_no_question(p) for p in points], "source": "ai",
-                    "seconds": round(time.time() - started, 1)}
+                    "seconds": round(time.time() - started, 1), "calls": calls}
     except Exception:
         pass
-    return {**base, "source": "calculated", "seconds": round(time.time() - started, 1)}
+    return {**base, "source": "calculated", "seconds": round(time.time() - started, 1), "calls": calls}
 
 
 _AMOUNT = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)")

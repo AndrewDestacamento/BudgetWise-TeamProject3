@@ -7,6 +7,7 @@ form before it is saved, even when it started as a typed sentence. The AI only w
 
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import ai, db, engine, guardrails, ledger, sample
+from . import ai, db, devlog, engine, guardrails, ledger, sample
 from .categories import CATEGORIES, LOG_CATEGORIES, label
 from .parse import parse_money, read_message
 
@@ -299,6 +300,9 @@ async def _review():
     if not findings:
         return None
     rev = await ai.review(findings, engine.facts_for_ai(today))
+    devlog.write("review", findings=[f["id"] for f in findings], source=rev["source"],
+                 model_calls=rev.pop("calls", None),
+                 you_saw={"summary": rev["summary"], "points": rev["points"]}, seconds=rev.get("seconds"))
     rev["date"] = today.isoformat()
     db.set_setting("review", rev)
     return rev
@@ -343,12 +347,15 @@ def clear_chat():
 async def chat(t: TextIn):
     """One turn. Code reads the message first; only real questions go to the AI."""
     import json
+    started = time.time()
     text = t.text.strip()
     _chat_add("user", text)
     check = guardrails.check_user_input(text)
     if check.blocked:
         reply = {"type": "text", "text": check.message, "source": "guardrail", "actions": []}
         _chat_add("assistant", reply["text"], reply)
+        devlog.write("chat", you_typed=text, code_read="blocked by the input guardrail",
+                     source="guardrail", you_saw=reply["text"], seconds=round(time.time() - started, 2))
         return reply
     r = _read(text)
     if r["intent"] == "afford":
@@ -363,10 +370,15 @@ async def chat(t: TextIn):
         history = db.q("SELECT role, text FROM chat ORDER BY created DESC, rowid DESC LIMIT 7")[1:][::-1]
         out = await ai.answer(text, engine.facts_for_ai(), history)
         reply = {"type": "text", "text": out["text"], "source": out["source"], "sources": out.get("sources", []),
-                 "seconds": out.get("seconds"), "actions": _actions_for(text) if out["source"] in ("ai", "guide") else []}
+                 "seconds": out.get("seconds"), "calls": out.get("calls"),
+                 "actions": _actions_for(text) if out["source"] in ("ai", "guide") else []}
         if out["source"] == "failed":
             reply["actions"] = [{"label": "Try again", "action": "retry", "text": text}]
+    calls = reply.pop("calls", None)          # the prompts go to the dev log only, never to the browser or the database
     _chat_add("assistant", reply["text"], reply)
+    devlog.write("chat", you_typed=text, intent=r["intent"], code_read=r, source=reply["source"],
+                 model_calls=calls, you_saw=reply["text"],
+                 buttons=[a["label"] for a in reply["actions"]], seconds=round(time.time() - started, 2))
     return reply
 
 
@@ -451,6 +463,9 @@ async def daily_advice(refresh: bool = False):
     focus = _pick_focus(today)
     out = await ai.daily_advice(engine.facts_for_ai(today), focus)
     action = _action_for_focus(focus)
+    devlog.write("daily", fact_code_picked=focus["id"] if focus else None, source=out["source"],
+                 model_calls=out.get("calls"), you_saw={"title": out["title"], "message": out["message"]},
+                 seconds=out.get("seconds"))
     adv = {"title": out["title"], "message": out["message"], "focus": focus["id"] if focus else None,
            "action": action}
     db.x("UPDATE daily SET advice=?, advice_source=? WHERE date=?", (json.dumps(adv), out["source"], iso))

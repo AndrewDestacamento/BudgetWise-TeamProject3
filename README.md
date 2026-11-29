@@ -147,17 +147,56 @@ Once a day, **code** decides which message you get:
 ..\venv\Scripts\python.exe -m pytest -q tests
 ```
 
-You should see **56 passed**. The tests cover:
+You should see **61 passed**. The tests cover:
 
 - the exact sentences that failed in testing (`test_parse.py`)
 - the money maths: pace, forecast, options, what-if (`test_engine.py`)
 - CSV import: duplicates, card payments, matching what you typed (`test_import.py`)
 - the API checks, the daily message, undo (`test_api.py`)
 - the AI safety nets, using a fake model so no network is used (`test_ai.py`)
+- the developer log: off by default, and prompts never leak into the app (`test_devlog.py`)
 
 ---
 
-## 8. Folder map
+## 8. Developer log (for working out why the AI said something)
+
+Off unless you turn it on. When it is on, **every turn is written to one file**, so a whole
+test session can be read back afterwards.
+
+Turn it on for one run:
+
+```powershell
+$env:BUDGETWISE_DEVLOG = "1"
+..\venv\Scripts\python.exe run.py
+```
+
+It prints `Developer log is ON` when it starts, and writes `logs/dev_turns.jsonl`, one line
+per turn:
+
+| In the line | What it tells you |
+|---|---|
+| `you_typed` | exactly what you typed |
+| `intent`, `code_read` | how plain code read it, before any AI was involved |
+| `model_calls` | each call to the model: the **whole prompt sent**, the **raw reply**, and how long it took |
+| `rejected` | the checks turned that reply down, and why (for example, an amount that is not in your data) |
+| `accepted` | the reply that passed the checks |
+| `you_saw` | the final text that appeared on screen |
+| `buttons`, `source`, `seconds` | the buttons offered, where the answer came from, and the total time |
+
+So when the coach says something odd, the line shows whether the model made it up, whether the
+grounding check caught it, and what you were shown instead.
+
+Chat turns that never reach the model (a typed purchase, "can I afford", a blocked message) are
+logged too, with no `model_calls`.
+
+To stop logging, close that PowerShell window. To clear the log, delete the `logs` folder.
+
+The file holds your own numbers and the prompts built from them, so it is **git-ignored**. The
+prompts are never sent to the browser and never stored in the database; they only go in this file.
+
+---
+
+## 9. Folder map
 
 ```
 run.py              starts the app
@@ -168,6 +207,7 @@ bw/parse.py         reads typed sentences into pre-filled forms (no AI)
 bw/ai.py            the Coach, Advisor and Reviewer agents and their safety nets
 bw/db.py            the SQLite database
 bw/sample.py        Maya, the sample person
+bw/devlog.py        the developer log (off unless you turn it on)
 docs/               the architecture diagram and the HTML it is made from
 bw/guardrails.py    copied unchanged from the M4 app
 bw/importer.py      the bank CSV reader, from the M4 app
@@ -176,8 +216,9 @@ bw/knowledge.py     keyword search over the five budgeting guides in knowledge/
 web/                the React app (same stack and design as M4)
 web/dist/           the built app, committed so it runs without Node
 samples/            a bank CSV and a credit-card CSV for trying uploads
-tests/              56 tests
+tests/              61 tests
 data/               your own data, made on first run and never committed
+logs/               the developer log, when it is on. Never committed
 ```
 
 To change the web app:
@@ -190,7 +231,7 @@ npm run build
 
 ---
 
-## 9. Notes for the team
+## 10. Notes for the team
 
 - **Your data never goes to git.** The app keeps everything in `data/budgetwise.db`, which is
   ignored. Nothing leaves your computer except the short summary the AI coach reads.
