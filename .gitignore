@@ -14,6 +14,10 @@ data/
 # The developer log. It holds your numbers and the prompts, so it stays on your computer.
 logs/
 
+# Saved test runs (reset.py and the Testing tools card). Each one holds a copy of your
+# database and your dev log, so they stay on your computer too.
+testing/
+
 # Node packages. Only needed if you want to rebuild the web app yourself.
 web/node_modules/
 web/*.tsbuildinfo

@@ -28,6 +28,37 @@ export type Goal = {
   schedule: { expected: number; behind_by: number; finished_weeks: number; math: string } | null;
 };
 
+export type TestSession = {
+  saved: boolean;
+  cleared?: boolean;
+  number: number | null;
+  folder: string | null;
+  saved_at: string;
+  note: string | null;
+  dev_log_was_on: boolean;
+  goal: { name: string; target: number; saved: number; percent: number; state: string; week: number } | null;
+  data: { counts: Record<string, number>; spending_total: number; days_with_spending: number };
+  ai: {
+    turns: number;
+    answered_by_ai: number;
+    fell_back: number;
+    blocked: number;
+    failed: number;
+    calls: number;
+    rejected: number;
+    fixed_on_retry: number;
+    gave_up: number;
+    seconds_worst: number | null;
+  };
+};
+
+export type Testing = {
+  folder: string;
+  dev_log_on: boolean;
+  dev_log_file: string;
+  sessions: TestSession[];
+};
+
 export type Action = { label: string; action?: "fund" | "log" | "retry"; to?: string; amount?: number; text?: string };
 
 export type Daily =
@@ -204,5 +235,8 @@ export const api = {
     call("/settings", { method: "PATCH", body: JSON.stringify(s) }),
   parseMoney: (text: string) => post<{ amount: number | null; approx: boolean }>("/parse-money", { text }),
   sample: () => post("/sample"),
-  reset: () => post("/reset"),
+  reset: () => post<{ saved_to: string | null }>("/reset"),
+  testing: () => call<Testing>("/testing"),
+  snapshot: (note: string, clear: boolean) =>
+    post<{ session: TestSession }>("/testing/snapshot", { note: note || null, clear }),
 };

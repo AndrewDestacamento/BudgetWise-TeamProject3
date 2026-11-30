@@ -188,7 +188,7 @@ Once a day, **code** decides which message you get:
 ..\venv\Scripts\python.exe -m pytest -q tests
 ```
 
-You should see **73 passed**. The tests cover:
+You should see **93 passed**. The tests cover:
 
 - the exact sentences that failed in testing (`test_parse.py`)
 - the money maths: weekly plan, on track / behind, month totals, rounding — every expected
@@ -197,6 +197,7 @@ You should see **73 passed**. The tests cover:
 - the API checks, the daily message, undo (`test_api.py`)
 - the AI safety nets, using a fake model so no network is used (`test_ai.py`)
 - the developer log: off by default, and prompts never leak into the app (`test_devlog.py`)
+- saving a test run and starting fresh (`test_archive.py`)
 
 ---
 
@@ -246,7 +247,86 @@ prompts are never sent to the browser and never stored in the database; they onl
 
 ---
 
-## 9. Folder map
+## 9. Starting fresh between tests, and keeping every run
+
+The app is tested over and over. Each time it is cleared, the run that just happened is worth
+keeping: what was entered, what the AI said, and whether the checks accepted it. Saved side by
+side, the runs show whether the app is getting better.
+
+### One command
+
+Stop the app, then:
+
+```powershell
+..\venv\Scripts\python.exe reset.py --note "panel test 1"
+```
+
+It saves the run, then empties the app, so the next `run.py` opens at the setup screens.
+
+| Command | What it does |
+|---|---|
+| `python reset.py` | save this run, then empty the app |
+| `python reset.py --note "panel test 1"` | the same, with a label on the saved folder |
+| `python reset.py --keep` | save a copy but leave the app as it is |
+| `python reset.py --list` | print every saved run, oldest first |
+
+### Or from inside the app
+
+Add this to your `.env` file:
+
+```
+BUDGETWISE_DEVTOOLS=1
+```
+
+A **Testing tools** card then appears at the bottom of the **You** tab, with a box for a label
+and two buttons: *Save and start fresh*, and *Save a copy only*. It also lists the runs saved
+so far with how the AI did in each. Without that line the card is not there and its endpoints
+return 404, so the panel never sees it.
+
+Nothing is ever lost by accident: **Delete all my data** saves a copy first too. A run with
+nothing in it is not saved, so resetting an empty app leaves no empty folder behind.
+
+### What is saved
+
+```
+testing/
+  README.md                        one row per run, oldest first
+  01_2026-11-30_0933_panel-test-1/
+    budgetwise.db                  the database exactly as it was
+    dev_turns.jsonl                every turn, with the prompts and replies
+    summary.md                     the same numbers written out to read
+    summary.json                   the same numbers for a program to read
+```
+
+To open an old run, point the app at its database instead of the live one:
+
+```powershell
+$env:BUDGETWISE_DB = "testing\01_2026-11-30_0933_panel-test-1\budgetwise.db"
+..\venv\Scripts\python.exe run.py
+```
+
+### What to look at to see if it is getting better
+
+`testing/README.md` has a row per run. Three columns matter:
+
+| Column | What it means | Which way is better |
+|---|---|---|
+| **Fell back** | the AI was asked, but its answer was not used, so the calculated text was shown | lower |
+| **Amounts turned down** | model calls rejected for writing a dollar amount that was not in the facts | lower |
+| **Gave up** | turned down twice in a row | should be 0 |
+
+A number above 0 in the first two columns does **not** mean a wrong number reached the screen.
+It means the grounding check caught one before it did, which is the check doing its job. The
+figures on screen come from `engine.py` either way.
+
+The AI columns are only filled when the developer log was on for that run, so turn it on
+(section 8) before a test you want to measure.
+
+Saved runs hold your own numbers, so `testing/` is **git-ignored**.
+
+---
+
+## 10. Folder map
 
 ```
 run.py              starts the app
@@ -258,6 +338,8 @@ bw/ai.py            the Coach, Advisor and Reviewer agents and their safety nets
 bw/db.py            the SQLite database
 bw/sample.py        Maya, the sample person
 bw/devlog.py        the developer log (off unless you turn it on)
+bw/archive.py       saving a test run and starting fresh
+reset.py            the one command that saves a run and empties the app
 docs/               the architecture diagram and the HTML it is made from
 bw/guardrails.py    copied unchanged from the M4 app
 bw/importer.py      the bank CSV reader, from the M4 app
@@ -281,7 +363,7 @@ npm run build
 
 ---
 
-## 10. Notes for the team
+## 11. Notes for the team
 
 - **Your data never goes to git.** The app keeps everything in `data/budgetwise.db`, which is
   ignored. Nothing leaves your computer except the short summary the AI coach reads.

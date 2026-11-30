@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bot, CreditCard, Database, Flag, Landmark, Trophy, Users } from "lucide-react";
+import { Bot, CreditCard, Database, Flag, FlaskConical, Landmark, Trophy, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, longDay, money } from "@/lib/format";
 import { Card, MoneyField, Progress, Skeleton, addDays, parseAmount } from "@/components/ui";
+import type { TestSession } from "@/lib/api";
 import { useToday } from "@/components/Sheets";
 
 
@@ -39,6 +40,7 @@ export default function Profile() {
         <div className="space-y-5 lg:col-span-5">
           <Settings data={data} />
           <DataCard data={data} />
+          {data.devtools && <TestingCard />}
         </div>
       </div>
     </div>
@@ -168,6 +170,7 @@ function DataCard({ data }: { data: any }) {
         <li className="flex justify-between"><span className="text-muted">Statements uploaded</span><span className="font-semibold">{c.imports}</span></li>
       </ul>
       <p className="mt-4 text-[0.82rem] text-muted">Stored in one file on this computer (data/budgetwise.db). Nothing is sent anywhere except the short summary the AI coach reads.</p>
+      {data.devtools && <p className="mt-2 text-[0.82rem] text-muted">A copy of this run is saved in <span className="num">testing/</span> before anything is deleted, so no test is ever lost.</p>}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
         <button className="btn-line" onClick={async () => { await api.sample(); await qc.invalidateQueries(); nav("/"); }}><Users size={16} /> Load sample person</button>
         {!sure ? (
@@ -179,5 +182,87 @@ function DataCard({ data }: { data: any }) {
         )}
       </div>
     </Card>
+  );
+}
+
+function TestingCard() {
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { data } = useQuery({ queryKey: ["testing"], queryFn: api.testing });
+
+  const save = async (clear: boolean) => {
+    setBusy(true);
+    try {
+      const { session } = await api.snapshot(note, clear);
+      setNote("");
+      await qc.invalidateQueries();
+      const where = clear ? "The app is now empty." : "The app was left as it is.";
+      if (session.saved) toast.success(`Saved as session ${session.number}`, { description: where });
+      else toast.info("Nothing to save", { description: `The app was already empty. ${where}` });
+      if (clear) nav("/welcome");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sessions = [...(data?.sessions ?? [])].reverse();
+  return (
+    <Card title="Testing tools" aside={<FlaskConical size={17} />}>
+      <p className="text-[0.88rem] text-muted">
+        Save this run, then start the app fresh for the next test. Every run is kept, so you can
+        compare them later. Only you see this card.
+      </p>
+      <label className="label mt-4" htmlFor="tnote">Label for this run</label>
+      <input id="tnote" className="field" value={note} maxLength={60} placeholder="Optional, e.g. panel test 1"
+             onChange={(e) => setNote(e.target.value)} />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={busy} onClick={() => void save(true)}>Save and start fresh</button>
+        <button className="btn-line" disabled={busy} onClick={() => void save(false)}>Save a copy only</button>
+      </div>
+      <p className={cn("mt-3 text-[0.82rem]", data?.dev_log_on ? "text-muted" : "text-berry")}>
+        {data?.dev_log_on
+          ? "Developer log is on, so the AI's turns are recorded with every run."
+          : "Developer log is off, so these runs will have no AI numbers. Set BUDGETWISE_DEVLOG=1 before starting the app."}
+      </p>
+
+      <div className="mt-4 border-t border-line pt-4">
+        <p className="label">Saved runs, newest first</p>
+        {sessions.length === 0 ? (
+          <p className="text-[0.88rem] text-muted">None yet. The first one is saved the next time you start fresh.</p>
+        ) : (
+          <ul className="space-y-3">
+            {sessions.map((s) => <SessionRow key={s.folder} s={s} />)}
+          </ul>
+        )}
+        {data && <p className="mt-4 text-[0.82rem] text-muted">Kept in <span className="num">{data.folder}</span>. Each folder has a summary.md, and README.md lines up every run.</p>}
+      </div>
+    </Card>
+  );
+}
+
+function SessionRow({ s }: { s: TestSession }) {
+  const entries = (s.data.counts.spending ?? 0) + (s.data.counts.income ?? 0) + (s.data.counts.fund ?? 0);
+  const when = new Date(s.saved_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return (
+    <li>
+      <div className="flex items-baseline gap-2">
+        <span className="num text-[0.82rem] text-faint">{s.number}</span>
+        <span className="flex-1 font-medium">{s.note ?? "No label"}</span>
+        <span className="num text-[0.82rem] text-muted">{when}</span>
+      </div>
+      <p className="num text-[0.84rem] text-muted">
+        {entries} entries
+        {!s.dev_log_was_on
+          ? " · log was off"
+          : s.ai.turns === 0
+            ? " · no AI turns"
+            : ` · AI wrote ${s.ai.answered_by_ai} of ${s.ai.turns} · fell back ${s.ai.fell_back} · ${s.ai.rejected} amounts turned down`}
+        {s.dev_log_was_on && s.ai.gave_up > 0 && ` · gave up ${s.ai.gave_up}`}
+      </p>
+    </li>
   );
 }

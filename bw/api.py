@@ -7,6 +7,7 @@ form before it is saved, even when it started as a typed sentence. The AI only w
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import ai, db, devlog, engine, guardrails, ledger, sample
+from . import ai, archive, db, devlog, engine, guardrails, ledger, sample
 from .categories import CATEGORIES, LOG_CATEGORIES, label
 from .parse import parse_money, read_message
 
@@ -132,6 +133,15 @@ class DailyAnswer(BaseModel):
 class RestoreIn(BaseModel):
     kind: Literal["spend", "income", "fund"]
     row: dict
+
+
+class ResetIn(BaseModel):
+    note: str | None = Field(default=None, max_length=60)
+
+
+class SnapshotIn(BaseModel):
+    note: str | None = Field(default=None, max_length=60)
+    clear: bool = True
 
 
 class SettingsIn(BaseModel):
@@ -516,7 +526,8 @@ def profile():
             "goal": engine.goal_status(today), "counts": counts, "ai": ai.status(),
             "imports": db.q("SELECT * FROM imports ORDER BY created DESC"),
             "goals": db.q("SELECT g.*, (SELECT COALESCE(SUM(amount),0) FROM fund WHERE goal_id=g.id) saved "
-                          "FROM goals g WHERE status!='active' ORDER BY created DESC")}
+                          "FROM goals g WHERE status!='active' ORDER BY created DESC"),
+            "devtools": devtools_on()}
 
 
 @app.patch("/api/settings")
@@ -539,10 +550,44 @@ def load_sample():
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ testing tools
+def devtools_on() -> bool:
+    """The testing card and its endpoints stay off unless BUDGETWISE_DEVTOOLS is turned on."""
+    return os.getenv("BUDGETWISE_DEVTOOLS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _need_devtools() -> None:
+    if not devtools_on():
+        raise HTTPException(404, "Testing tools are off. Set BUDGETWISE_DEVTOOLS=1 to turn them on.")
+
+
 @app.post("/api/reset")
-def reset():
-    db.reset()
-    return {"ok": True}
+def reset(r: ResetIn | None = None):
+    """Empty the app. A copy of the run is saved under testing/ first, so nothing is lost.
+
+    If saving the copy fails, the app is still emptied: the person asked for their data gone.
+    """
+    try:
+        return {"ok": True, "saved_to": archive.snapshot(r.note if r else None, clear=True)["folder"]}  # None if there was nothing to save
+    except Exception:
+        db.reset()
+        return {"ok": True, "saved_to": None}
+
+
+@app.get("/api/testing")
+def testing():
+    """Every saved test session, oldest first."""
+    _need_devtools()
+    return {"folder": str(archive.DIR), "dev_log_on": devlog.enabled(),
+            "dev_log_file": str(devlog.path()), "sessions": archive.sessions()}
+
+
+@app.post("/api/testing/snapshot")
+def testing_snapshot(s: SnapshotIn | None = None):
+    """Save this run under testing/, then empty the app unless clear is off."""
+    _need_devtools()
+    s = s or SnapshotIn()
+    return {"ok": True, "session": archive.snapshot(s.note, clear=s.clear)}
 
 
 # ------------------------------------------------------------------ the web app
