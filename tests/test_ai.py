@@ -128,3 +128,12 @@ def test_the_ai_is_told_how_the_app_works(client, fake, monkeypatch):
     client.post("/api/goal", json={"name": "Trip", "target": 500, "deadline": "2027-02-25", "saved": 0})
     client.post("/api/chat", json={"text": "how do I change my weekly amount?"})
     assert "Edit goal" in seen["prompt"] and "how_the_app_works" in seen["prompt"]
+
+
+
+def test_a_date_or_a_count_in_the_facts_is_not_a_dollar_amount():
+    """Found live on 30 Nov: '$30.00-$40.00' passed because 'Nov 30' and '40%' were in the facts."""
+    facts = {"today": "Mon, Nov 30", "share": "40%", "visits": "(4 times)", "plan": "$43.90", "left": 1281.55}
+    assert ai._bad_amounts("Add an extra $30.00-$40.00.", [facts, "how do I save", []]) == ["$30.00", "$40.00"]
+    assert ai._bad_amounts("Move $43.90, or about $1,282.", [facts, "how do I save", []]) == []
+    assert ai._bad_amounts("A $60.00 dinner is fine.", [facts, "can I afford a 60 dinner", []]) == []

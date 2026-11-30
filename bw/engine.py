@@ -457,7 +457,7 @@ def review_findings(month: str, today: date | None = None) -> list[dict]:
     if t and e and t["id"] == e["id"]:
         out.append(_fact("top_everyday", "medium", f"{t['label']} was the biggest category",
                          f"{money(t['amount'])}, which is {t['share']}% of your spending{_mostly(det, t['id'])}. "
-                         f"Spending a quarter less there would free up {money(r2(t['amount'] / 4))}."))
+                         f"Spending a quarter less there would free up {money(r2(t['amount'] / 4))} a month."))
     else:
         if t:
             out.append(_fact("top_category", "low", f"{t['label']} was the biggest category",
@@ -465,7 +465,7 @@ def review_findings(month: str, today: date | None = None) -> list[dict]:
         if e:
             out.append(_fact("top_everyday", "medium", f"{e['label']} was the biggest everyday spending",
                              f"{money(e['amount'])} in {ms['name']}{_mostly(det, e['id'])}. Spending a quarter less "
-                             f"there would free up {money(r2(e['amount'] / 4))}."))
+                             f"there would free up {money(r2(e['amount'] / 4))} a month."))
     if ms["biggest"]:
         b = ms["biggest"]
         out.append(_fact("biggest", "low", f"Biggest everyday purchase: {money(b['amount'])}",
@@ -622,7 +622,7 @@ def facts_for_ai(today: date | None = None) -> dict:
             {"category": c["label"], "amount": money(c["amount"]), "share": f"{c['share']}%",
              "kind": "bill (hard to cut)" if not c["everyday"] else "everyday (can be cut)",
              **({"mostly": _places_text(det["inside"].get(c["id"], []))} if det["inside"].get(c["id"]) else {}),
-             **({"a_quarter_less_would_free": money(r2(c["amount"] / 4))} if c["everyday"] and c["id"] != "other" else {})}
+             **({"a_quarter_less_each_month_would_free": money(r2(c["amount"] / 4))} if c["everyday"] and c["id"] != "other" else {})}
             for c in ms["categories"][:8]]
         if det["subscriptions"]:
             out["subscriptions"] = _places_text(det["subscriptions"], 8)

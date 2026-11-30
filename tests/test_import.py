@@ -370,7 +370,7 @@ def test_the_ai_gets_the_new_facts_and_the_app_guide():
     assert f["this_month"]["left_over_after_spending"] == "$1,281.55"
     assert f["this_month"]["paid_to_credit_cards_not_counted_as_spending"] == "$1,450.00"
     groceries = next(c for c in f["this_month"]["by_category"] if c["category"] == "Groceries")
-    assert groceries["kind"] == "everyday (can be cut)" and groceries["a_quarter_less_would_free"] == "$159.50"
+    assert groceries["kind"] == "everyday (can be cut)" and groceries["a_quarter_less_each_month_would_free"] == "$159.50"
     rent = next(c for c in f["this_month"]["by_category"] if c["category"] == "Rent & housing")
-    assert rent["kind"] == "bill (hard to cut)" and "a_quarter_less_would_free" not in rent
+    assert rent["kind"] == "bill (hard to cut)" and "a_quarter_less_each_month_would_free" not in rent
     assert any("Edit goal" in line for line in f["how_the_app_works"])

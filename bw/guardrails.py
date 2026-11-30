@@ -107,24 +107,33 @@ def _to_cents(raw: str) -> Decimal | None:
         return None
 
 
-def evidence_numbers(evidence: list[str]) -> set[Decimal]:
-    """Every number that appears in the evidence (tool results, the user's question)."""
+def evidence_numbers(evidence: list[str], money_only: bool = False) -> set[Decimal]:
+    """The numbers in the evidence that an answer may use as dollar amounts.
+
+    money_only: only numbers written as money ("$30.00", "43.90"), not dates, counts or
+    percentages. Without it, "Nov 30" in the facts would let a made-up "$30.00" through.
+    """
     found = set()
     for text in evidence:
-        for raw in _NUMBER.findall(str(text)):
+        text = str(text)
+        for m in _NUMBER.finditer(text):
+            raw = m.group(0)
+            before = text[max(0, m.start() - 2):m.start()]
+            if money_only and "$" not in before and "." not in raw:
+                continue
             value = _to_cents(raw)
             if value is not None:
                 found.add(value)
     return found
 
 
-def find_ungrounded_amounts(answer: str, evidence: list[str]) -> list[str]:
+def find_ungrounded_amounts(answer: str, evidence: list[str], loose: list[str] | None = None) -> list[str]:
     """Return the dollar amounts in the answer that do not appear in any tool result
     (or in the user's own question). An empty list means the answer is grounded.
     Amounts with cents must match exactly. A whole-dollar amount ("$27") is accepted when it
     is a value from the evidence rounded to the dollar (27.40 -> $27), since people talk that way.
     """
-    allowed = evidence_numbers(evidence)
+    allowed = evidence_numbers(evidence, money_only=True) | evidence_numbers(loose or [])
     rounded = {v.quantize(Decimal("1")) for v in allowed} | {
         v.to_integral_value(rounding="ROUND_FLOOR") for v in allowed
     }

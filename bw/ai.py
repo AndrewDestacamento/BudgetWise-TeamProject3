@@ -126,7 +126,11 @@ def _json(text: str) -> dict | None:
 
 
 def _bad_amounts(text: str, evidence: list) -> list[str]:
-    return guardrails.find_ungrounded_amounts(text, [json.dumps(e, default=str) for e in evidence])
+    """Amounts in the answer that aren't in the facts. Data counts only where it is written as
+    money; what the person typed (a plain string, or the recent chat) counts as said."""
+    data = [json.dumps(e, default=str) for e in evidence if not isinstance(e, (str, list))]
+    said = [json.dumps(e, default=str) for e in evidence if isinstance(e, (str, list))]
+    return guardrails.find_ungrounded_amounts(text, data, loose=said)
 
 
 RULES = """
@@ -157,9 +161,12 @@ How to answer:
 - Use INSIGHTS first. They are true, already worked out by the app, and the most useful things it found.
   Use FACTS for anything else. Name the real stores and real amounts they show.
 - Give advice they can act on this week: an amount to move to their goal and when, an everyday
-  category or store to trim and what that frees up (a_quarter_less_would_free), a subscription to
-  cancel, interest to stop. Money left over after spending is the easiest place to find savings.
-- Never suggest cutting a bill (kind "bill (hard to cut)"): rent, utilities, insurance.
+  category or store to trim and what that frees up each month (a_quarter_less_each_month_would_free),
+  a subscription to cancel, interest to stop. Money left over after spending is the easiest place
+  to find savings.
+- Monthly amounts stay monthly and weekly amounts stay weekly. Never turn one into the other.
+- Leave bills out of your advice entirely (kind "bill (hard to cut)"): rent, utilities, insurance.
+- Don't invent days or deadlines ("by Friday"). Use only dates in FACTS.
 - Mention the weekly plan or the goal only when it helps answer this question. Don't repeat the
   same numbers in every answer.
 - A question about how to do something in the app: answer only from how_the_app_works. Never
