@@ -44,7 +44,7 @@
     </style>
   </head>
   <body>
-    <h1>BudgetWise v2 &mdash; Agent Architecture (prototype)</h1>
+    <h1>BudgetWise &mdash; Agent Architecture (final version)</h1>
     <div class="sub">
       Code reads what you type and keeps every record. The model is handed numbers that are already worked out, and only writes the words.
     </div>
@@ -62,7 +62,7 @@
       <b class="t">FastAPI server</b><span class="s"><code>bw/api.py</code> &middot; checks every field</span>
     </div>
     <div class="b guard" style="left:60px; top:386px; width:318px; height:80px">
-      <b class="t">Input guardrail</b><span class="s">Off-topic &middot; card numbers &middot; prompt injection<span class="pat">guardrails.py, unchanged from M4</span></span>
+      <b class="t">Input guardrail</b><span class="s">Off-topic &middot; card numbers &middot; tricks &middot; gibberish<span class="pat">guardrails.py, unchanged from M4</span></span>
     </div>
     <div class="b code" style="left:60px; top:478px; width:318px; height:118px">
       <b class="t">Message reader</b><span class="s">Pulls out the amount, date and category.<br/>spend &middot; money in &middot; fund &middot; goal &middot; afford<br/>&middot; a question for the coach<span class="pat">bw/parse.py &mdash; plain code, never the model</span></span>
@@ -91,7 +91,7 @@
       <div class="ct"><b>3 &middot; Numbers &amp; records</b> &nbsp;Python, never the model</div>
     </div>
     <div class="b tool" style="left:806px; top:150px; width:382px; height:124px">
-      <b class="t">What the model is given</b><span class="s lst">&bull; <b>The fact sheet</b> &mdash; your goal, this week's plan,<br/>&nbsp;&nbsp;&nbsp;spending, amounts written out ($5.50)<br/>&bull; <b>The guides that match</b> &mdash; 5 CFPB and Penn<br/>&nbsp;&nbsp;&nbsp;State files, keyword search <span class="g">(no ChromaDB)</span></span>
+      <b class="t">What the model is given</b><span class="s lst">&bull; <b>The fact sheet</b> &mdash; goal, plan, spending, left over,<br/>&nbsp;&nbsp;&nbsp;stores per category, findings, how the app works<br/>&bull; <b>The guides that match</b> &mdash; 5 CFPB and Penn<br/>&nbsp;&nbsp;&nbsp;State files, keyword search <span class="g">(no ChromaDB)</span></span>
     </div>
     <div class="b tool" style="left:806px; top:294px; width:382px; height:126px">
       <b class="t">Money engine &nbsp;<code>bw/engine.py</code></b><span class="s">Every number you see. The weekly plan, on track or behind (with the maths shown), and each month&rsquo;s totals and findings. Simple rules, each one tested by hand.</span>
@@ -104,13 +104,13 @@
     </div>
 
     <div class="b out" style="left:44px; top:730px; width:350px; height:122px">
-      <b class="t">What you see</b><span class="s">The message, and buttons picked by code:<br/><i>Add to my fund</i> &middot; <i>See my spending</i> &middot; <i>Try again</i>.<br/>The model may not ask a question back, so<br/>you can never get stuck going in circles.</span>
+      <b class="t">What you see</b><span class="s">The message, and buttons picked by code:<br/><i>Add to my fund</i> &middot; <i>Change my goal</i> &middot; <i>Ask the AI again</i>.<br/>The model may not ask a question back, so<br/>you can never get stuck going in circles.</span>
     </div>
     <div class="b guard" style="left:414px; top:730px; width:340px; height:122px">
-      <b class="t">Grounding check</b><span class="s">Every $ amount must appear in the fact sheet.<br/>If one does not: ask once more, then show<br/>Python&rsquo;s own numbers instead.<br/>Amounts are tidied to $0.00 either way.</span>
+      <b class="t">Grounding check</b><span class="s">Every $ amount must appear in the fact sheet.<br/>If one does not: ask once more, then show the<br/>facts code worked out (never an error).<br/>Amounts are tidied to $0.00 either way.</span>
     </div>
     <div class="b tool" style="left:790px; top:730px; width:414px; height:122px">
-      <b class="t">Bank &amp; credit card CSV</b><span class="s">Any bank&rsquo;s export. Keyword rules label the rows.<br/>Re-uploads never double-count, card payments are<br/>not counted twice, and a purchase you already<br/>typed is matched instead of repeated.</span>
+      <b class="t">Bank &amp; credit card CSV</b><span class="s">Any CSV, even homemade. Bank or card is worked<br/>out for each file. Card payments, transfers and<br/>refunds are handled, so nothing counts twice, and<br/>the same file twice adds nothing.</span>
     </div>
 
     <div class="b code note" style="left:1224px; top:110px; width:252px; height:330px">
