@@ -203,6 +203,15 @@ You should see **152 passed**. The tests cover:
 - **The API, the developer log and saved test sessions** (`test_api.py`, `test_devlog.py`,
   `test_archive.py`).
 
+**Final evaluation.** 13 cases built from the failures our M4 testers hit, plus the two M3 safety
+cases. Four of them call the real AI, so it needs the NRP key in `.env`:
+
+```powershell
+.\venv\Scripts\python tests/run_final_eval.py
+```
+
+Result on 30 Nov 2026: **13 of 13 passed**. The results are in `tests/results/final_eval_results.json`.
+
 ---
 
 ## Tools for testing sessions
