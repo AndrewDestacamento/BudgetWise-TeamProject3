@@ -1,4 +1,4 @@
-# Only needed if you make a separate environment. The M4 project's venv already has all of these.
+# Install with: pip install -r requirements.txt
 fastapi
 uvicorn
 python-multipart
