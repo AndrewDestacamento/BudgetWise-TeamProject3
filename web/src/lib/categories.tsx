@@ -17,6 +17,7 @@ import {
   ArrowLeftRight,
   CircleDashed,
   PiggyBank,
+  Plane,
   type LucideIcon,
 } from "lucide-react";
 
@@ -39,6 +40,7 @@ export const CAT: Record<
   subscriptions: { label: "Subscriptions", icon: Repeat, hue: "#D0A12A" },
   health: { label: "Health & fitness", icon: HeartPulse, hue: "#D2484F" },
   personal: { label: "Personal care", icon: Scissors, hue: "#B26B9E" },
+  travel: { label: "Travel", icon: Plane, hue: "#1E9BD7" },
   fees: { label: "Bank fees", icon: Landmark, hue: "#7D8590" },
   transfer: { label: "Transfers", icon: ArrowLeftRight, hue: "#7D8590" },
   other: { label: "Other", icon: CircleDashed, hue: "#8C9A92" },

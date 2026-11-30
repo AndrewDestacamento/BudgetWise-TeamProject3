@@ -71,12 +71,27 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+# Columns added after the first release. A database made by an older version gets them the
+# first time it is opened, so nobody has to start over.
+ADDED_COLUMNS = {"imports": [("file_hash", "TEXT"), ("info", "TEXT")]}
+_ready: set[str] = set()
+
+
 def connect() -> sqlite3.Connection:
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = not path.exists()
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA)
+    if fresh or str(path) not in _ready:
+        con.executescript(SCHEMA)
+        for table, cols in ADDED_COLUMNS.items():
+            have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+            for name, kind in cols:
+                if name not in have:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        con.commit()
+        _ready.add(str(path))
     return con
 
 

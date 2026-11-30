@@ -76,6 +76,7 @@ export type Entry = {
   note?: string | null;
   payment?: string;
   source: string;
+  refund?: boolean;
 };
 
 export type Week = {
@@ -144,6 +145,9 @@ export type Month = {
   card_payments: number;
   has_card_import: boolean;
   money_in: { total: number; count: number };
+  refunds: { total: number; count: number };
+  transfers_out: number;
+  left_over: number | null;
 };
 
 export type Import = {
@@ -156,6 +160,35 @@ export type Import = {
   first_date: string;
   last_date: string;
   created: string;
+  why: string | null;
+  counts: Record<string, number>;
+  problems: Record<string, number>;
+};
+
+/** What one upload did. A duplicate file has only the first few fields. */
+export type ImportResult = {
+  id?: string;
+  filename: string;
+  duplicate_file: boolean;
+  same_as?: string;
+  added_on?: string;
+  kind: "bank" | "card";
+  why: string;
+  rows: number;
+  added: number;
+  spending: number;
+  income: number;
+  refunds: number;
+  transfers: number;
+  card_payments: number;
+  transfers_in: number;
+  small_credits: number;
+  already_had: number;
+  matched_manual: number;
+  unreadable: number;
+  problems: Record<string, number>;
+  first_date: string;
+  last_date: string;
 };
 
 export type Review = { summary: string; points: string[]; source: string; date: string; month: string } | null;
@@ -224,12 +257,14 @@ export const api = {
   clearChat: () => call("/chat", { method: "DELETE" }),
   dailyAnswer: (answer: "nothing" | "logged" | "skip") => post<Daily>("/daily/answer", { answer }),
   dailyAdvice: (refresh = false) => post<Daily>(`/daily/advice${refresh ? "?refresh=true" : ""}`),
-  upload: (file: File, kind: "bank" | "card") => {
+  upload: (file: File, kind: "auto" | "bank" | "card" = "auto") => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("kind", kind);
-    return call<{ result: any; month: string | null }>("/import", { method: "POST", body: fd });
+    return call<{ result: ImportResult; month: string | null }>("/import", { method: "POST", body: fd });
   },
+  removeImport: (id: string) =>
+    call<{ filename: string; removed: number }>(`/imports/${id}`, { method: "DELETE" }),
   review: (month: string) => post<{ review: Review }>(`/review?month=${month}`),
   settings: (s: { name?: string; default_payment?: string }) =>
     call("/settings", { method: "PATCH", body: JSON.stringify(s) }),

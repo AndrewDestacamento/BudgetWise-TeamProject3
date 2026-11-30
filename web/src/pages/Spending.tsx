@@ -3,8 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { toast } from "sonner";
-import { CreditCard, FileUp, Landmark, PiggyBank, ReceiptText, RefreshCw, Search, Sparkles, Upload, Wallet } from "lucide-react";
-import { api, type Entry, type SpendingPage } from "@/lib/api";
+import { AlertCircle, CreditCard, FileUp, Landmark, PiggyBank, ReceiptText, RefreshCw, Search, Sparkles, Trash2, Upload, Wallet, X } from "lucide-react";
+import { api, type Entry, type Import, type ImportResult, type SpendingPage } from "@/lib/api";
 import { CatIcon, catInfo } from "@/lib/categories";
 import { cn, longDay, money, shortDay } from "@/lib/format";
 import { Card, Dots, Skeleton } from "@/components/ui";
@@ -49,7 +49,8 @@ export default function Spending() {
       <div className="grid gap-3 sm:grid-cols-3">
         <Tile label={`Spent in ${m.name}${m.is_current ? " so far" : ""}`} value={money(m.total)}
           sub={m.previous ? `${money(Math.abs(m.previous.change))} ${m.previous.change > 0 ? "more" : "less"} than ${m.previous.label}` : m.range} />
-        <Tile label="Purchases" value={String(m.count)} sub={m.count ? `Average ${money(m.total / m.count)} each` : "Nothing logged yet"} />
+        <Tile label="Purchases" value={String(m.count)}
+          sub={!m.count ? "Nothing logged yet" : m.refunds.count ? `Plus ${plural(m.refunds.count, "refund")} of ${money(m.refunds.total)}` : `Average ${money(m.total / m.count)} each`} />
         <Tile label="Biggest category" value={m.top ? m.top.label : "—"} sub={m.top ? `${money(m.top.amount)}, ${m.top.share}% of the total` : "Nothing logged yet"} />
       </div>
 
@@ -69,21 +70,42 @@ export default function Spending() {
         </div>
         <div className="space-y-5 lg:col-span-4">
           <UploadCard data={data} />
-          <Card title={`Money in, ${m.name}`} aside={<Wallet size={17} />}>
-            {m.money_in.count ? (
-              <>
-                <p className="num font-display text-[1.6rem] font-bold">{money(m.money_in.total)}</p>
-                <p className="text-[0.88rem] text-muted">from {m.money_in.count} {m.money_in.count === 1 ? "payment" : "payments"}</p>
-              </>
-            ) : (
-              <p className="text-[0.92rem] text-muted">None logged. Paychecks, gigs and tips go in with <strong>Money in</strong> on the Home page.</p>
-            )}
-          </Card>
+          <InAndOut m={m} />
         </div>
       </div>
 
       <Entries entries={data.entries} title={`Everything in ${m.label}`} />
     </div>
+  );
+}
+
+function InAndOut({ m }: { m: SpendingPage["summary"] }) {
+  const so = m.is_current ? " so far" : "";
+  return (
+    <Card title={`Money in and out, ${m.name}`} aside={<Wallet size={17} />}>
+      {m.money_in.count ? (
+        <dl className="num space-y-1.5 text-[0.95rem]">
+          <div className="flex justify-between"><dt className="text-muted">Money in{so}</dt><dd className="font-semibold">{money(m.money_in.total)}</dd></div>
+          <div className="flex justify-between"><dt className="text-muted">Spent{so}</dt><dd className="font-semibold">−{money(m.total)}</dd></div>
+          {m.left_over !== null && (
+            <div className="flex justify-between border-t border-line pt-1.5">
+              <dt className="font-semibold">{m.left_over >= 0 ? "Left over" : "Spent more than came in"}</dt>
+              <dd className={cn("font-display text-[1.25rem] font-bold", m.left_over >= 0 ? "text-forest" : "text-berry")}>{money(Math.abs(m.left_over))}</dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <p className="text-[0.92rem] text-muted">No money in logged for {m.name}. Paychecks, gigs and tips go in with <strong>Money in</strong> on the Home page, or come from a bank statement.</p>
+      )}
+      {(m.transfers_out > 0 || m.card_payments > 0) && (
+        <p className="mt-3 text-[0.8rem] text-faint">
+          Not counted as spending:{" "}
+          {[m.transfers_out > 0 && `${money(m.transfers_out)} moved to savings`, m.card_payments > 0 && `${money(m.card_payments)} paid to credit cards`]
+            .filter(Boolean).join(", ")}
+          . It's your own money moving between accounts.
+        </p>
+      )}
+    </Card>
   );
 }
 
@@ -213,75 +235,183 @@ function DayByDay({ data }: { data: SpendingPage }) {
   );
 }
 
+type Upload = { key: string; file: File; status: "reading" | "done" | "failed"; result?: ImportResult; error?: string };
+
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
 function UploadCard({ data }: { data: SpendingPage }) {
   const qc = useQueryClient();
   const [, setParams] = useSearchParams();
-  const [kind, setKind] = useState<"bank" | "card">("bank");
-  const [busy, setBusy] = useState(false);
+  const [uploads, setUploads] = useState<Upload[]>([]);
   const [drag, setDrag] = useState(false);
-  const [result, setResult] = useState<any>(null);
   const input = useRef<HTMLInputElement>(null);
-  const upload = async (f?: File | null) => {
-    if (!f) return;
-    setBusy(true);
-    setResult(null);
+  const busy = uploads.some((u) => u.status === "reading");
+  const patch = (key: string, u: Partial<Upload>) => setUploads((all) => all.map((x) => (x.key === key ? { ...x, ...u } : x)));
+
+  const send = async (file: File, key: string, kind: "auto" | "bank" | "card" = "auto") => {
     try {
-      const r = await api.upload(f, kind);
-      setResult(r.result);
-      await qc.invalidateQueries();
-      if (r.month) setParams({ month: r.month });
-      toast.success(`Read ${r.result.rows} rows from ${f.name}`);
+      const r = await api.upload(file, kind);
+      patch(key, { status: "done", result: r.result });
+      return r.month;
     } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
+      patch(key, { status: "failed", error: (e as Error).message });
+      return null;
     }
   };
+
+  // Several files can be dropped at once. They are read one after another, so two
+  // statements that overlap never race each other.
+  const run = async (files: File[]) => {
+    if (!files.length) return;
+    const batch = files.map((file, i) => ({ key: `${Date.now()}-${i}-${file.name}`, file, status: "reading" as const }));
+    setUploads((all) => [...batch, ...all].slice(0, 12));
+    let month: string | null = null;
+    for (const u of batch) month = (await send(u.file, u.key)) ?? month;
+    await qc.invalidateQueries();
+    if (month) setParams({ month });
+    if (input.current) input.current.value = "";
+  };
+
+  const switchKind = async (u: Upload) => {
+    const r = u.result;
+    if (!r?.id) return;
+    patch(u.key, { status: "reading" });
+    await api.removeImport(r.id);
+    await send(u.file, u.key, r.kind === "card" ? "bank" : "card");
+    await qc.invalidateQueries();
+  };
+
   return (
     <Card title="Add a statement" aside={<FileUp size={18} />}>
-      <p className="text-[0.9rem] text-muted">Download a CSV from your bank or card website and drop it here. It stays on this computer.</p>
-      <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-sunken p-1">
-        {(["bank", "card"] as const).map((k) => (
-          <button key={k} onClick={() => setKind(k)}
-            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold text-muted", kind === k && "bg-surface text-ink shadow-sm")}>
-            {k === "bank" ? <Landmark size={15} /> : <CreditCard size={15} />} {k === "bank" ? "Bank account" : "Credit card"}
-          </button>
-        ))}
-      </div>
+      <p className="text-[0.9rem] text-muted">
+        Download a CSV from your bank or card website and drop it here. Add as many as you like:
+        BudgetWise works out which is a bank account and which is a credit card, and never counts the
+        same money twice.
+      </p>
       <button onClick={() => input.current?.click()} disabled={busy}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-        onDrop={(e) => { e.preventDefault(); setDrag(false); void upload(e.dataTransfer.files[0]); }}
-        className={cn("mt-3 flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-line px-4 py-7 text-center transition-colors hover:border-forest/50 hover:bg-forest-soft/40",
+        onDrop={(e) => { e.preventDefault(); setDrag(false); void run([...e.dataTransfer.files]); }}
+        className={cn("mt-4 flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-line px-4 py-7 text-center transition-colors hover:border-forest/50 hover:bg-forest-soft/40",
           drag && "border-forest bg-forest-soft/60")}>
         <span className="grid h-11 w-11 place-items-center rounded-xl bg-forest-soft text-forest">{busy ? <Dots /> : <Upload size={20} />}</span>
-        <span className="font-semibold">{busy ? "Reading your file…" : "Choose a CSV file"}</span>
-        <span className="text-[0.82rem] text-muted">or drag it here</span>
+        <span className="font-semibold">{busy ? "Reading…" : "Choose CSV files"}</span>
+        <span className="text-[0.82rem] text-muted">or drag them here</span>
       </button>
-      <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={(e) => void upload(e.target.files?.[0])} />
-      {result && (
-        <div className="mt-4 rounded-2xl bg-forest-soft p-4 text-[0.9rem]">
-          <p className="font-semibold text-forest">Added {result.added} new {result.added === 1 ? "entry" : "entries"}</p>
-          <ul className="num mt-1 space-y-0.5 text-muted">
-            <li>{result.spending} purchases, {result.income} money-in</li>
-            {result.already_had > 0 && <li>{result.already_had} were already here, so they were skipped</li>}
-            {result.matched_manual > 0 && <li>{result.matched_manual} matched things you logged by hand</li>}
-            {result.skipped > 0 && <li>{result.skipped} card payments or refunds left out</li>}
-          </ul>
-        </div>
-      )}
-      {data.imports.length > 0 && (
-        <ul className="mt-4 space-y-1.5 border-t border-line pt-3 text-[0.85rem]">
-          {data.imports.slice(0, 4).map((i) => (
-            <li key={i.id} className="flex items-center gap-2 text-muted">
-              {i.kind === "bank" ? <Landmark size={14} /> : <CreditCard size={14} />}
-              <span className="min-w-0 flex-1 truncate">{i.filename}</span>
-              <span className="num shrink-0">{shortDay(i.first_date)} – {shortDay(i.last_date)}</span>
-            </li>
+      <input ref={input} type="file" accept=".csv,text/csv,.txt" multiple hidden
+        onChange={(e) => void run([...(e.target.files ?? [])])} />
+
+      {uploads.length > 0 && (
+        <ul className="mt-4 space-y-2.5" aria-label="Files you just added">
+          {uploads.map((u) => (
+            <UploadResult key={u.key} u={u} onSwitch={() => void switchKind(u)}
+              onDismiss={() => setUploads((all) => all.filter((x) => x.key !== u.key))} />
           ))}
         </ul>
       )}
+
+      {data.imports.length > 0 && <YourFiles files={data.imports} />}
     </Card>
+  );
+}
+
+function UploadResult({ u, onSwitch, onDismiss }: { u: Upload; onSwitch: () => void; onDismiss: () => void }) {
+  const r = u.result;
+  const tone = u.status === "failed" ? "bg-berry/10" : r?.duplicate_file ? "bg-marigold/15" : u.status === "done" ? "bg-forest-soft" : "bg-sunken";
+  const Icon = u.status === "failed" || r?.duplicate_file ? AlertCircle : r?.kind === "card" ? CreditCard : r ? Landmark : FileUp;
+  const added = r && !r.duplicate_file
+    ? [r.spending && plural(r.spending, "purchase"), r.income && plural(r.income, "money-in", "money-in"),
+       r.refunds && plural(r.refunds, "refund")].filter(Boolean).join(" · ")
+    : "";
+  const notes: string[] = [];
+  if (r && !r.duplicate_file) {
+    if (r.transfers) notes.push(`${plural(r.transfers, "transfer")} (credit card payments or money to savings) kept, but not counted as spending.`);
+    if (r.card_payments) notes.push(`${plural(r.card_payments, "card payment")} left out. Paying off a card isn't spending, and your bank statement already shows the payment.`);
+    if (r.transfers_in) notes.push(`${plural(r.transfers_in, "transfer")} from your other accounts left out, since it's your own money moving.`);
+    if (r.small_credits) notes.push(`${plural(r.small_credits, "small credit")} we couldn't name left out.`);
+    if (r.already_had) notes.push(`${plural(r.already_had, "row")} already here from another file, so skipped.`);
+    if (r.matched_manual) notes.push(`${plural(r.matched_manual, "row")} matched something you typed by hand, so it wasn't added twice.`);
+    if (r.unreadable) notes.push(`${plural(r.unreadable, "row")} couldn't be read: ${Object.entries(r.problems).map(([why, n]) => `${n} ${why}`).join(", ")}.`);
+  }
+  return (
+    <li className={cn("rounded-2xl p-3.5 text-[0.88rem]", tone)}>
+      <div className="flex items-start gap-2.5">
+        <Icon size={17} className={cn("mt-0.5 shrink-0", u.status === "failed" ? "text-berry" : r?.duplicate_file ? "text-marigold" : "text-forest")} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold">{u.file.name}</p>
+          {u.status === "reading" && <p className="text-muted">Reading…</p>}
+          {u.status === "failed" && <p className="mt-0.5 text-ink">{u.error}</p>}
+          {r?.duplicate_file && (
+            <p className="mt-0.5 text-ink">
+              You already added this file{r.same_as && r.same_as !== u.file.name ? ` as ${r.same_as}` : ""}, so nothing new was added.
+            </p>
+          )}
+          {r && !r.duplicate_file && u.status === "done" && (
+            <>
+              <p className="num text-[0.8rem] text-muted">{shortDay(r.first_date)} – {shortDay(r.last_date)}</p>
+              <p className="mt-1 font-semibold text-forest">{added ? `Added ${added}` : r.added ? "Added transfers only" : "Nothing new to add"}</p>
+              <p className="mt-0.5 text-ink">
+                Read as a <b>{r.kind === "card" ? "credit card" : "bank account"}</b>
+                {r.why && r.why !== "you chose it" ? `, because ${r.why}.` : "."}{" "}
+                <button className="font-semibold text-forest underline underline-offset-2" onClick={onSwitch}>
+                  Not right? Read it as a {r.kind === "card" ? "bank account" : "credit card"}
+                </button>
+              </p>
+              {notes.length > 0 && (
+                <ul className="mt-1.5 space-y-0.5 text-[0.82rem] text-muted">
+                  {notes.map((n) => <li key={n}>{n}</li>)}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+        {u.status !== "reading" && (
+          <button className="btn-ghost -m-1 p-1 text-muted" aria-label={`Hide ${u.file.name}`} onClick={onDismiss}><X size={15} /></button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function YourFiles({ files }: { files: Import[] }) {
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState<string | null>(null);
+  const remove = async (f: Import) => {
+    try {
+      const r = await api.removeImport(f.id);
+      setAsking(null);
+      await qc.invalidateQueries();
+      toast.success(`Removed ${r.filename}`, { description: `${plural(r.removed, "entry", "entries")} taken out.` });
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <p className="label">Your files</p>
+      <ul className="space-y-1 text-[0.85rem]">
+        {files.map((f) => (
+          <li key={f.id} className="group">
+            <div className="flex items-center gap-2 text-muted">
+              {f.kind === "bank" ? <Landmark size={14} aria-label="Bank account" /> : <CreditCard size={14} aria-label="Credit card" />}
+              <span className="min-w-0 flex-1 truncate" title={f.filename}>{f.filename}</span>
+              <span className="num shrink-0">{shortDay(f.first_date)} – {shortDay(f.last_date)}</span>
+              <button className="btn-ghost p-1 hover:text-berry" aria-label={`Remove ${f.filename}`} onClick={() => setAsking(f.id)}>
+                <Trash2 size={14} />
+              </button>
+            </div>
+            {asking === f.id && (
+              <div className="mt-1.5 rounded-xl bg-sunken p-3">
+                <p className="text-ink">Remove {f.filename}? This takes out the {plural(f.added, "entry", "entries")} it added. Anything you typed by hand stays.</p>
+                <div className="mt-2 flex gap-2">
+                  <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => void remove(f)}>Remove</button>
+                  <button className="btn-line px-3 py-1.5 text-sm" onClick={() => setAsking(null)}>Keep it</button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

@@ -160,3 +160,45 @@ def check_payload(payload: dict, evidence: list[str]) -> list[str]:
             if _to_cents(str(value)) not in allowed:
                 mismatched.append(f"{field}={value}")
     return mismatched
+
+
+# ---------------------------------------------------------------- nonsense check
+# Common words, plus every word the app itself knows about money. A message with none of
+# these, whose words can't even be said aloud, is keyboard mashing, not a question.
+_COMMON = set("""
+a about after again all also am an and any are as at be because been before being best better
+big buy by can could day did do does doing done dont each easy enough even every fast few for
+from get give go going good got had has have help her here him his how i if in into is it its
+just keep know last least less let like little long look lot make many may me more most much
+must my need new next no not now of off ok okay on once one only or other our out over own
+please put quick really right same save say see set should show so some spend start stay still
+stop such sure take tell than thank thanks that the their them then there these they thing
+things think this those time to today too try up us use very want was way we week weeks well
+were what when where which while who why will with without work would yeah yes yet you your
+hi hello hey morning cool great nice wow hmm huh lol bye
+money budget budgeting cash card cards bank account bills bill rent food lunch dinner coffee
+grocery groceries gas car trip travel goal goals fund saving savings saved spent spending
+expensive cheap cost costs price paid pay paycheck income job afford plan weekly month monthly
+year left over extra cut cutting habit habits debt loan subscription subscriptions shopping
+amazon target walmart starbucks uber doordash netflix spotify gym phone internet electric
+insurance fees interest emergency vacation christmas holiday birthday gift gifts car school
+""".split())
+
+
+def looks_like_nonsense(text: str) -> bool:
+    """True for keyboard mashing like 'eflbrifvqbifbavi' or 'asdf jkl'. Anything with a number,
+    a $ sign or one real word is not nonsense."""
+    if re.search(r"[\d$]", text):
+        return False
+    words = re.findall(r"[a-z']+", text.lower())
+    if not words:
+        return bool(text.strip())                    # only symbols: '???', '...'
+    if any(w.strip("'") in _COMMON or any(c in w for c in ("spend", "save", "budget", "money")) for w in words):
+        return False
+
+    def unsayable(w: str) -> bool:
+        vowels = sum(1 for c in w if c in "aeiouy")
+        run = max((len(m) for m in re.findall(r"[^aeiouy]+", w)), default=0)
+        return len(w) >= 3 and (vowels / len(w) < 0.15 or run >= 4 or re.search(r"q(?!u)", w) is not None)
+
+    return sum(1 for w in words if unsayable(w)) >= max(1, len(words) / 2)

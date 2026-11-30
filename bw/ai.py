@@ -150,15 +150,32 @@ Reply with ONLY JSON: {"title": "<max 8 words>", "message": "<2 or 3 short sente
 """ + RULES
 
 ADVISOR = """You are the Coach in BudgetWise, an app that helps one person reach one savings goal.
-Answer the QUESTION using FACTS (their real numbers) and GUIDANCE (budgeting guides from Penn State Extension
-and the CFPB). Lead with the direct answer in 2 to 4 short sentences, or up to 4 short bullets. When it fits,
-connect the answer to their goal. If FACTS does not have what is needed, say what they could log or upload
-to get that answer. If you used GUIDANCE, end with "Source:" and the guide title.
+Answer the QUESTION like a friendly expert who has just read their numbers.
+
+How to answer:
+- Start with the direct answer to what they asked. Then give 1 to 3 short, specific next steps.
+- Use INSIGHTS first. They are true, already worked out by the app, and the most useful things it found.
+  Use FACTS for anything else. Name the real stores and real amounts they show.
+- Give advice they can act on this week: an amount to move to their goal and when, an everyday
+  category or store to trim and what that frees up (a_quarter_less_would_free), a subscription to
+  cancel, interest to stop. Money left over after spending is the easiest place to find savings.
+- Never suggest cutting a bill (kind "bill (hard to cut)"): rent, utilities, insurance.
+- Mention the weekly plan or the goal only when it helps answer this question. Don't repeat the
+  same numbers in every answer.
+- A question about how to do something in the app: answer only from how_the_app_works. Never
+  invent a button, box or screen.
+- If FACTS doesn't have what is needed, say what to log or upload to get it.
+- For several steps or options, put each on its own line starting with "- ".
+- GUIDANCE is budgeting guides from the CFPB and Penn State Extension, for general advice. If you
+  used one, add a last line exactly like: GUIDE: <its title>. The app shows the source from that
+  line, so don't write "Source" anywhere else.
 """ + RULES
 
 REVIEWER = """You are the Reviewer in BudgetWise. The code went through one month of the person's spending
 and found the FINDINGS below (FACTS names the month and their goal). Write a short, kind review that helps
 them reach their goal. Each point is one finding, said plainly, with one simple thing to try.
+FINDINGS come most useful first. Money left over after spending, when it is there, is the best news for
+their goal: lead with it. Name the stores the findings name. Never suggest cutting rent or other bills.
 Reply with ONLY JSON: {"summary": "<one sentence overview>", "points": ["<finding + what to do>", "<...>", "<...>"]}
 Use at most 3 points, most useful first.
 """ + RULES
@@ -210,11 +227,10 @@ async def answer(question: str, facts: dict, history: list[dict]) -> dict:
     if check.blocked:
         return {"text": check.message, "source": "guardrail", "sources": [], "seconds": 0, "calls": calls}
     guides = knowledge.search(question, k=3)
-    sources = sorted({g["title"] for g in guides})
     if not available():
         g = guides[0]
         return {"text": f"The AI coach is off right now, so here's the closest guide, \"{g['title']}\": {g['body']}",
-                "source": "guide", "sources": [g["title"]], "seconds": 0, "calls": calls}
+                "source": "guide", "sources": [_guide_label(g)], "seconds": 0, "calls": calls}
     recent = [{"role": h["role"], "text": h["text"][:400]} for h in history[-4:]]
     evidence = [facts, question, recent]
     prompt = json.dumps({"FACTS": facts, "GUIDANCE": guides, "RECENT_CHAT": recent, "QUESTION": question}, default=str)
@@ -224,21 +240,67 @@ async def answer(question: str, facts: dict, history: list[dict]) -> dict:
         if bad:
             calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(bad)
             text = await _call("Advisor", ADVISOR, prompt + f"\n\nYour last answer used amounts that are not in FACTS "
-                               f"({', '.join(bad)}). Answer again using only amounts from FACTS.", 0.0, calls)
+                               f"({', '.join(bad)}). Answer again using only amounts from FACTS or INSIGHTS.", 0.0, calls)
             still_bad = _bad_amounts(text, evidence)
             if still_bad:
                 calls[-1]["rejected"] = "amounts not in the facts: " + ", ".join(still_bad)
                 raise ValueError("ungrounded twice")
-        if not text.strip():
+        body, used = split_guide(text, guides)
+        if not body.strip():
             raise ValueError("empty")
-        if calls:
-            calls[-1]["accepted"] = True
-        return {"text": _no_question(text), "source": "ai", "sources": [t for t in sources if t.lower() in text.lower()],
+        calls[-1]["accepted"] = True
+        return {"text": _no_question(body), "source": "ai", "sources": used,
                 "seconds": round(time.time() - started, 1), "calls": calls}
     except Exception as exc:
-        return {"text": "I couldn't get an answer from the AI just now. Your numbers are all saved. "
-                        "Try asking again in a moment.", "source": "failed", "error": type(exc).__name__,
-                "sources": [], "seconds": round(time.time() - started, 1), "calls": calls}
+        # Never a dead end: say what the numbers show, worked out by code, and offer to ask again.
+        return {"text": calculated_answer(question, facts), "source": "calculated", "ai_failed": True,
+                "error": type(exc).__name__, "sources": [], "seconds": round(time.time() - started, 1),
+                "calls": calls}
+
+
+def _guide_label(g: dict) -> str:
+    """'Reaching a savings goal (CFPB, Penn State Extension)'"""
+    by = [name for key, name in (("CFPB", "CFPB"), ("Penn State", "Penn State Extension")) if key in (g.get("sources") or "")]
+    return f"{g['title']} ({', '.join(by)})" if by else g["title"]
+
+
+_GUIDE_LINE = re.compile(r"^\s*[*_>\-\s]*(GUIDE|SOURCES?)\s*[*_]*\s*:\s*(.+?)\s*[*_]*\s*$", re.I)
+
+
+def split_guide(text: str, guides: list[dict]) -> tuple[str, list[str]]:
+    """Take the 'GUIDE: <title>' line (or a 'Source: ...' the model added anyway) off the answer,
+    and return the matching guides as labels for the line under the reply."""
+    named, kept = [], []
+    for line in text.splitlines():
+        m = _GUIDE_LINE.match(line)
+        if m:
+            named.append(m.group(2))
+            continue
+        tail = re.search(r"\s*\(?\b(?:Source|Sources|Guide)\s*:\s*([^\n]+?)\)?\s*$", line, re.I)
+        if tail:
+            named.append(tail.group(1))
+            line = line[:tail.start()].rstrip()
+        kept.append(line)
+    said = " ".join(named).lower()
+    used = [_guide_label(g) for g in guides
+            if said and (g["title"].lower() in said or (g.get("section") or "").lower() in said)]
+    return "\n".join(kept).strip(), list(dict.fromkeys(used))
+
+
+def calculated_answer(question: str, facts: dict) -> str:
+    """When the AI can't answer: the most relevant true sentences from the facts, as they are."""
+    insights = facts.get("insights") or []
+    words = {w for w in re.findall(r"[a-z]+", question.lower()) if len(w) > 3}
+    ranked = sorted(insights, key=lambda s: -len(words & set(re.findall(r"[a-z]+", s.lower()))))
+    goal = facts.get("goal") if isinstance(facts.get("goal"), dict) else {}
+    lines = []
+    if goal.get("name") and goal.get("saved") and goal.get("goal_amount"):
+        status = f", {goal['status']}" if goal.get("status") else ""
+        lines.append(f"- {goal['name']}: {goal['saved']} saved of {goal['goal_amount']}{status}.")
+    lines += [f"- {s}" for s in ranked[:3]]
+    if not lines:
+        return "The AI coach couldn't answer just now, and there isn't enough logged yet to work it out."
+    return "The AI coach couldn't answer just now, so here is what your numbers show:\n\n" + "\n".join(lines)
 
 
 # ------------------------------------------------------------------ statement review
@@ -291,14 +353,26 @@ def tidy(text: str) -> str:
         except ValueError:
             return mt.group(0)
     text = _AMOUNT.sub(fix, text)
-    return re.sub(r"(\d)[\s\u00a0\u202f\u2009]+%", r"\1%", text)
+    text = re.sub(r"[\u00a0\u202f\u2009\u2007]", " ", text)      # odd spaces models write ("Dining & coffee")
+    return re.sub(r"(\d) +%", r"\1%", text)
 
 
 def _no_question(text: str) -> str:
     """Drop a trailing question so the AI never leaves the person stuck in a back-and-forth.
     The buttons under the reply are the next step instead."""
     text = tidy(text.strip())
-    parts = re.split(r"(?<=[.!?])\s+", text)
-    while len(parts) > 1 and parts[-1].rstrip().endswith("?"):
+    lines = text.split("\n")
+    while lines:                                    # drop trailing empty lines and question sentences
+        last = lines[-1].rstrip()
+        if not last:
+            lines.pop()
+            continue
+        parts = re.split(r"(?<=[.!?])\s+", last)
+        if not parts[-1].endswith("?") or (len(lines) == 1 and len(parts) == 1):
+            break
         parts.pop()
-    return " ".join(parts).strip()
+        if parts:
+            lines[-1] = " ".join(parts)
+            break
+        lines.pop()
+    return "\n".join(lines).strip()

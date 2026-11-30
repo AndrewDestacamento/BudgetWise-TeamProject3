@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 import shutil
 import sqlite3
 from datetime import datetime
@@ -54,6 +55,21 @@ def read_log(file: Path) -> list[dict]:
     return rows
 
 
+AI_KINDS = ("chat", "daily", "review")
+
+
+def action_stats(rows: list[dict]) -> dict:
+    """What the person did, apart from talking to the AI."""
+    acts = [r for r in rows if r.get("kind") == "action"]
+    by = Counter(r.get("action", "other") for r in acts)
+    imports = [r for r in acts if r.get("action") == "import"]
+    return {"total": len(acts), "by_action": dict(by.most_common()),
+            "refused": by.get("refused", 0),
+            "uploads_ok": sum(1 for r in imports if r.get("ok") and not (r.get("result") or {}).get("duplicate_file")),
+            "uploads_duplicate": sum(1 for r in imports if (r.get("result") or {}).get("duplicate_file")),
+            "uploads_failed": sum(1 for r in imports if not r.get("ok"))}
+
+
 def ai_stats(rows: list[dict]) -> dict:
     """Count how the AI did over a whole session.
 
@@ -68,6 +84,7 @@ def ai_stats(rows: list[dict]) -> dict:
     fixed_on_retry   rejected once, then the next try was accepted
     gave_up          rejected twice, so the calculated text was used
     """
+    rows = [r for r in rows if r.get("kind") in AI_KINDS]
     sources = {"ai": 0, "calculated": 0, "guardrail": 0, "guide": 0, "failed": 0}
     kinds: dict[str, int] = {}
     calls = rejected = errors = 0
@@ -130,7 +147,8 @@ def summarize(note: str | None = None) -> dict:
             "percent": goal["percent"], "state": goal["state"],
             "deadline": goal["deadline"], "week": goal["week"]["number"]},
         "data": data_stats(),
-        "ai": ai_stats(read_log(devlog.path())),
+        "ai": ai_stats(log := read_log(devlog.path())),
+        "actions": action_stats(log),
         "dev_log_was_on": devlog.enabled(),
     }
 
@@ -273,6 +291,16 @@ def summary_markdown(s: dict) -> str:
         if a["seconds_worst"] is not None:
             lines.append(f"- Usual answer: {a['seconds_usual']} seconds · "
                          f"Slowest: {a['seconds_worst']} seconds")
+
+    acts = s.get("actions")
+    if acts and acts["total"]:
+        lines += ["", "## What you did", ""]
+        lines.append("- " + " · ".join(f"{n} {k.replace('_', ' ')}" for k, n in acts["by_action"].items()))
+        lines.append(f"- Files uploaded: {acts['uploads_ok']} added, {acts['uploads_duplicate']} already there, "
+                     f"{acts['uploads_failed']} couldn't be read")
+        if acts["refused"]:
+            lines.append(f"- The app turned down {acts['refused']} things (see the 'refused' lines in "
+                         "dev_turns.jsonl for what and why)")
 
     lines += ["", "## Files kept here", "",
               "- `budgetwise.db` — the database exactly as it was. To look at it, run the app with",

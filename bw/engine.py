@@ -27,6 +27,7 @@ Spending
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -201,26 +202,26 @@ def month_summary(month: str, today: date | None = None) -> dict:
     rows = _spending_rows(start, end)
     is_current = start <= today <= last
 
-    by_cat = defaultdict(float)
-    for r in rows:
-        by_cat[r["category"]] += r["amount"]
+    by_cat = _net_by_category(rows)
     total = r2(sum(by_cat.values()))
     cats = [{"id": c, "label": label(c), "amount": r2(v), "share": round(v / total * 100) if total else 0,
              "everyday": c not in FIXED}
             for c, v in sorted(by_cat.items(), key=lambda kv: -kv[1])]
+    buys = [r for r in rows if r["amount"] > 0]
+    back = [r for r in rows if r["amount"] < 0]
     everyday = [c for c in cats if c["everyday"] and c["id"] != "other"]
 
     by_day = defaultdict(float)
     for r in rows:
         by_day[r["date"]] += r["amount"]
     days = [{"date": (start + timedelta(days=i)).isoformat(), "day": i + 1,
-             "amount": r2(by_day.get((start + timedelta(days=i)).isoformat(), 0.0))}
+             "amount": r2(max(0.0, by_day.get((start + timedelta(days=i)).isoformat(), 0.0)))}
             for i in range((end - start).days + 1)] if end >= start else []
 
     # Rent is always the biggest purchase, so name the biggest everyday one instead.
-    biggest = max((r for r in rows if r["category"] not in FIXED), key=lambda r: r["amount"], default=None)
+    biggest = max((r for r in buys if r["category"] not in FIXED), key=lambda r: r["amount"], default=None)
     places = defaultdict(lambda: {"amount": 0.0, "count": 0})
-    for r in rows:
+    for r in buys:
         if r["merchant"]:                       # only real merchant names from a statement
             p = places[merchant_key(r["merchant"])]
             p["name"] = pretty_merchant(r["merchant"])
@@ -236,7 +237,7 @@ def month_summary(month: str, today: date | None = None) -> dict:
     p_start, p_last = _month_bounds(f"{(start - timedelta(days=1)):%Y-%m}")
     first = db.one("SELECT MIN(date) d FROM spending WHERE category NOT IN (?,?)", NOT_SPENDING)["d"]
     if not is_current and first and date.fromisoformat(first) <= p_start:
-        p_total = r2(sum(r["amount"] for r in _spending_rows(p_start, p_last)))
+        p_total = r2(sum(_net_by_category(_spending_rows(p_start, p_last)).values()))
         previous = {"month": f"{p_start:%Y-%m}", "label": MONTHS[p_start.month - 1], "total": p_total,
                     "change": r2(total - p_total)}
 
@@ -245,10 +246,14 @@ def month_summary(month: str, today: date | None = None) -> dict:
                               (start.isoformat(), end.isoformat()))["s"])
     income = db.one("SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM income WHERE date>=? AND date<=?",
                     (start.isoformat(), end.isoformat()))
+    to_savings = r2(db.one("SELECT COALESCE(SUM(amount),0) s FROM spending WHERE category='transfer' "
+                           "AND note='Transfer to savings' AND date>=? AND date<=?",
+                           (start.isoformat(), end.isoformat()))["s"])
     return {
         "month": month, "label": month_label(month), "name": MONTHS[start.month - 1], "is_current": is_current,
         "start": start.isoformat(), "end": end.isoformat(), "range": _span(start, end),
-        "total": total, "count": len(rows), "categories": cats,
+        "total": total, "count": len(buys), "categories": cats,
+        "refunds": {"total": r2(-sum(r["amount"] for r in back)), "count": len(back)},
         "top": cats[0] if cats else None,
         "top_everyday": everyday[0] if everyday else None,
         "biggest": {"title": _title(biggest), "amount": r2(biggest["amount"]), "date": biggest["date"],
@@ -258,7 +263,67 @@ def month_summary(month: str, today: date | None = None) -> dict:
         "previous": previous, "days": days,
         "card_payments": card_payments, "has_card_import": bool(db.one("SELECT 1 FROM imports WHERE kind='card'")),
         "money_in": {"total": r2(income["s"]), "count": income["n"]},
+        "transfers_out": to_savings,
+        # Only when money in is known: without it, 'left over' would just be minus the spending.
+        "left_over": r2(income["s"] - total) if income["n"] else None,
     }
+
+
+def _net_by_category(rows: list[dict]) -> dict[str, float]:
+    """Spending per category, with refunds taken off. A refund can bring a category down to
+    zero but never below it, so a return in a month with no other purchase there doesn't
+    make spending look smaller than nothing."""
+    by_cat = defaultdict(float)
+    for r in rows:
+        by_cat[r["category"]] += r["amount"]
+    return {c: v for c, v in by_cat.items() if v > 0.004}
+
+
+def _name_of(r: dict) -> str:
+    return pretty_merchant(r["merchant"]) if r["merchant"] else (r["note"] or label(r["category"])).strip().title()
+
+
+def month_details(month: str, today: date | None = None) -> dict:
+    """What is inside a month, for the review and the AI: the main places in each category,
+    bills against everyday spending, subscriptions, cash taken out and card interest."""
+    today = today or db.today()
+    start, last = _month_bounds(month)
+    rows = _spending_rows(start, min(last, today))
+    places: dict[str, dict[str, dict]] = defaultdict(dict)
+    for r in rows:
+        if r["amount"] <= 0:
+            continue
+        name = _name_of(r)
+        key = merchant_key(r["merchant"]) if r["merchant"] else name.upper()
+        p = places[r["category"]].setdefault(key, {"name": name, "amount": 0.0, "count": 0})
+        p["amount"] += r["amount"]
+        p["count"] += 1
+    # A refund comes off the store it came from (same first word: "BEST BUY ONLINE RETURN" and
+    # "BEST BUY ONLINE"), so a returned purchase doesn't look like something to cut.
+    for r in rows:
+        if r["amount"] >= 0 or not r["merchant"]:
+            continue
+        first = merchant_key(r["merchant"]).split()[0]
+        match = next((v for k, v in places[r["category"]].items() if k.split()[0] == first), None)
+        if match:
+            match["amount"] += r["amount"]
+    inside = {c: sorted(({**v, "amount": r2(v["amount"])} for v in ps.values() if v["amount"] > 0.004),
+                        key=lambda v: -v["amount"])
+              for c, ps in places.items()}
+    net = _net_by_category(rows)
+    bills = r2(sum(v for c, v in net.items() if c in FIXED))
+    subs = inside.get("subscriptions", [])
+    cash = r2(sum(r["amount"] for r in rows if r["amount"] > 0 and re.search(r"\bATM\b|CASH WITHDRAW", (r["merchant"] or "").upper())))
+    interest = r2(sum(r["amount"] for r in rows if r["amount"] > 0
+                      and re.search(r"INTEREST CHARGE|PURCHASE INTEREST|FINANCE CHARGE", (r["merchant"] or "").upper())))
+    return {"inside": inside, "bills": bills, "everyday": r2(sum(net.values()) - bills),
+            "subscriptions": subs, "cash": cash, "interest": interest}
+
+
+def _places_text(ps: list[dict], n: int = 3) -> str:
+    """'Publix $430.29 (4 times), Whole Foods $67.76'"""
+    return ", ".join(f"{p['name']} {money(p['amount'])}" + (f" ({p['count']} times)" if p["count"] > 1 else "")
+                     for p in ps[:n])
 
 
 def month_entries(month: str) -> list[dict]:
@@ -317,6 +382,19 @@ def tips(today: date | None = None) -> list[dict]:
 
     month = f"{today:%Y-%m}"
     ms = month_summary(month, today)
+    if gs and gs["state"] in ("on_track", "behind") and gs["week"]["plan"] and not gs["week"]["done"]:
+        # A finished month says more than one in progress, so use last month when it has money in.
+        prev = month_summary(f"{(today.replace(day=1) - timedelta(days=1)):%Y-%m}", today)
+        src = prev if prev["left_over"] is not None and prev["left_over"] > 0 else ms
+        need = gs["schedule"]["behind_by"] if gs["state"] == "behind" else gs["week"]["left"]
+        if src["left_over"] is not None and src["left_over"] >= need > 0:
+            so_far = " so far" if src["is_current"] else ""
+            out.append(_fact("spare_money", "good", f"You had {money(src['left_over'])} left over in {src['name']}{so_far}",
+                             f"{money(src['money_in']['total'])} came in and {money(src['total'])} was spent. "
+                             f"Moving {money(need)} of it to {gs['name']} now "
+                             f"{'catches you up' if gs['state'] == 'behind' else 'finishes this week'}.",
+                             {"label": f"Add {money(need)}", "action": "fund", "amount": need},
+                             {"left_over": src["left_over"], "need": need}))
     if ms["top_everyday"] and ms["count"] >= 5:
         t = ms["top_everyday"]
         quarter = r2(t["amount"] / 4)
@@ -334,26 +412,60 @@ def tips(today: date | None = None) -> list[dict]:
     return out
 
 
+def _mostly(det: dict, cat: str) -> str:
+    ps = det["inside"].get(cat) or []
+    return f", mostly {_places_text(ps, 2)}" if ps else ""
+
+
+def _left_over_fact(ms: dict, gs: dict | None) -> dict | None:
+    """Money in minus spending, and what that means for the goal. Only when money in is known."""
+    if ms["left_over"] is None:
+        return None
+    so_far = " so far" if ms["is_current"] else ""
+    left = ms["left_over"]
+    if left < 0:
+        return _fact("left_over", "high", f"{money(-left)} more went out than came in, {ms['name']}{so_far}",
+                     f"{money(ms['money_in']['total'])} came in and {money(ms['total'])} was spent.")
+    detail = f"{money(ms['money_in']['total'])} came in and {money(ms['total'])} was spent."
+    if gs and gs["state"] != "done" and gs["to_go"] > 0:
+        if left >= gs["to_go"]:
+            detail += f" That's more than the {money(gs['to_go'])} still to go for {gs['name']}."
+        elif gs["week"]["plan"]:
+            weeks = int(left // gs["week"]["plan"])
+            if weeks >= 1:
+                detail += (f" That would cover {_plural(weeks, 'week')} of your {money(gs['week']['plan'])} "
+                           f"weekly plan for {gs['name']}.")
+    return _fact("left_over", "good", f"{money(left)} left after spending in {ms['name']}{so_far}", detail,
+                 {"label": "Add to my fund", "action": "fund"} if gs and gs["state"] != "done" else None)
+
+
 def review_findings(month: str, today: date | None = None) -> list[dict]:
     """What the code found in one month of spending. The AI review is written from these."""
     ms = month_summary(month, today)
     if not ms["count"]:
         return []
-    out = [_fact("total", "low", f"{money(ms['total'])} spent in {ms['name']}{' so far' if ms['is_current'] else ''}",
-                 f"That's {_plural(ms['count'], 'purchase')}, about {money(r2(ms['total'] / ms['count']))} each.")]
+    det = month_details(month, today)
+    so_far = " so far" if ms["is_current"] else ""
+    out = []
+    left = _left_over_fact(ms, goal_status(today))
+    if left:
+        out.append(left)
+    out.append(_fact("total", "low", f"{money(ms['total'])} spent in {ms['name']}{so_far}",
+                     f"That's {_plural(ms['count'], 'purchase')}: {money(det['bills'])} on bills and "
+                     f"{money(det['everyday'])} on everyday spending."))
     t, e = ms["top"], ms["top_everyday"]
     if t and e and t["id"] == e["id"]:
         out.append(_fact("top_everyday", "medium", f"{t['label']} was the biggest category",
-                         f"{money(t['amount'])}, which is {t['share']}% of your spending. Spending a quarter "
-                         f"less there would free up {money(r2(t['amount'] / 4))}."))
+                         f"{money(t['amount'])}, which is {t['share']}% of your spending{_mostly(det, t['id'])}. "
+                         f"Spending a quarter less there would free up {money(r2(t['amount'] / 4))}."))
     else:
         if t:
             out.append(_fact("top_category", "low", f"{t['label']} was the biggest category",
                              f"{money(t['amount'])}, which is {t['share']}% of your spending."))
         if e:
             out.append(_fact("top_everyday", "medium", f"{e['label']} was the biggest everyday spending",
-                             f"{money(e['amount'])} in {ms['name']}. Spending a quarter less there would free up "
-                             f"{money(r2(e['amount'] / 4))}."))
+                             f"{money(e['amount'])} in {ms['name']}{_mostly(det, e['id'])}. Spending a quarter less "
+                             f"there would free up {money(r2(e['amount'] / 4))}."))
     if ms["biggest"]:
         b = ms["biggest"]
         out.append(_fact("biggest", "low", f"Biggest everyday purchase: {money(b['amount'])}",
@@ -368,8 +480,16 @@ def review_findings(month: str, today: date | None = None) -> list[dict]:
         out.append(_fact("vs_previous", "good" if p["change"] < 0 else "medium",
                          f"{money(abs(p['change']))} {word} than {p['label']}",
                          f"{money(ms['total'])} in {ms['name']} vs {money(p['total'])} in {p['label']}."))
+    if det["subscriptions"]:
+        subs = det["subscriptions"]
+        total = r2(sum(s["amount"] for s in subs))
+        out.append(_fact("subscriptions", "medium", f"{money(total)} on subscriptions",
+                         f"{_places_text(subs, 6)}. Cancelling one you don't use saves its cost every month."))
     fees = next((c for c in ms["categories"] if c["id"] == "fees"), None)
-    if fees:
+    if fees and det["interest"]:
+        out.append(_fact("interest", "high", f"{money(det['interest'])} in credit card interest",
+                         "Interest buys nothing. Paying the card's full balance each month stops it."))
+    elif fees:
         out.append(_fact("fees", "high", f"{money(fees['amount'])} in bank fees",
                          "Fees buy nothing. Ask your bank about low-balance alerts to avoid them."))
     if ms["card_payments"] and not ms["has_card_import"]:
@@ -413,7 +533,7 @@ def activity(limit: int = 300) -> list[dict]:
         rows.append({"id": r["id"], "kind": "spend", "date": r["date"], "amount": -r["amount"],
                      "title": (pretty_merchant(r["merchant"]) if r["merchant"] else (r["note"] or label(r["category"]))),
                      "category": r["category"], "note": r["note"], "payment": r["payment"], "source": r["source"],
-                     "created": r["created"]})
+                     "refund": r["amount"] < 0, "created": r["created"]})
     for r in db.q("SELECT * FROM income ORDER BY date DESC LIMIT ?", (limit,)):
         rows.append({"id": r["id"], "kind": "income", "date": r["date"], "amount": r["amount"],
                      "title": r["note"] or "Money in", "category": "income", "source": r["source"],
@@ -446,9 +566,25 @@ def quick_buttons() -> list[dict]:
 
 
 # ------------------------------------------------------------------ what the AI is allowed to see
+# How the app works, so the AI never invents a screen or a button. Plain facts about the app.
+APP_HELP = [
+    "The weekly plan is worked out from the goal amount and the goal date. It can't be typed in. To change "
+    "how much to save each week, change the goal amount or the goal date: You tab, Edit goal.",
+    "To put money in the goal fund: Home tab, Add to fund. To take some out: Home tab, Take out.",
+    "To log spending: type it in the What's new box on Home (like '12 lunch'), or tap Log spending.",
+    "To log money in (paycheck, tips): the What's new box or Money in on Home.",
+    "To see where money goes: the Spending tab, which has the monthly review, categories, day by day, and "
+    "every entry with search and delete.",
+    "To add bank or card statements: Spending tab, Add a statement, then drop CSV files. Bank or card is "
+    "worked out for each file, and a file can be removed there too.",
+    "To start a new goal or rename this one: You tab.",
+    "This coach can only read. It can't save, change or delete anything.",
+]
+
+
 def facts_for_ai(today: date | None = None) -> dict:
-    """The small fact sheet the AI reads. It holds only the numbers the screens show, already
-    written as money, so the AI has nothing to work out and no unrelated number to reuse."""
+    """The fact sheet the AI reads. Every number is worked out here and written as money, so
+    the AI has nothing to calculate. INSIGHTS are the most useful true sentences, best first."""
     today = today or db.today()
     gs = goal_status(today)
     goal = None
@@ -466,10 +602,53 @@ def facts_for_ai(today: date | None = None) -> dict:
             goal["by_now_you_would_want"] = money(gs["schedule"]["expected"])
             if gs["state"] == "behind":
                 goal["behind_by"] = money(gs["schedule"]["behind_by"])
+
+    def month_facts(ms: dict) -> dict | str:
+        if not ms["count"]:
+            return "Nothing logged."
+        det = month_details(ms["month"], today)
+        out = {"month": ms["name"] + (" so far" if ms["is_current"] else ""), "spent": money(ms["total"]),
+               "purchases": ms["count"], "bills": money(det["bills"]), "everyday_spending": money(det["everyday"])}
+        if ms["money_in"]["count"]:
+            out["money_in"] = money(ms["money_in"]["total"])
+            out["left_over_after_spending"] = money(ms["left_over"]) if ms["left_over"] >= 0 else None
+            if ms["left_over"] < 0:
+                out["spent_more_than_came_in_by"] = money(-ms["left_over"])
+        else:
+            out["money_in"] = "None logged, so what is left over is unknown."
+        if ms["refunds"]["count"]:
+            out["refunds_already_taken_off"] = money(ms["refunds"]["total"])
+        out["by_category"] = [
+            {"category": c["label"], "amount": money(c["amount"]), "share": f"{c['share']}%",
+             "kind": "bill (hard to cut)" if not c["everyday"] else "everyday (can be cut)",
+             **({"mostly": _places_text(det["inside"].get(c["id"], []))} if det["inside"].get(c["id"]) else {}),
+             **({"a_quarter_less_would_free": money(r2(c["amount"] / 4))} if c["everyday"] and c["id"] != "other" else {})}
+            for c in ms["categories"][:8]]
+        if det["subscriptions"]:
+            out["subscriptions"] = _places_text(det["subscriptions"], 8)
+        if det["cash"]:
+            out["cash_taken_out"] = money(det["cash"])
+        if det["interest"]:
+            out["credit_card_interest"] = money(det["interest"])
+        if ms["transfers_out"]:
+            out["moved_to_savings_account"] = money(ms["transfers_out"])
+        if ms["card_payments"]:
+            out["paid_to_credit_cards_not_counted_as_spending"] = money(ms["card_payments"])
+        return out
+
     ms = month_summary(f"{today:%Y-%m}", today)
-    spending = "Nothing logged this month yet."
-    if ms["count"]:
-        spending = {"month": f"{ms['name']} so far", "total": money(ms["total"]), "purchases": ms["count"],
-                    "by_category": [{"category": c["label"], "amount": money(c["amount"])} for c in ms["categories"][:5]]}
-    return {"today": nice(today), "goal": goal, "spending_this_month": spending,
-            "money_in_this_month": money(ms["money_in"]["total"]) if ms["money_in"]["count"] else "None logged."}
+    prev = month_summary(f"{(today.replace(day=1) - timedelta(days=1)):%Y-%m}", today)
+    insights = []
+    for m in (ms, prev):
+        f = _left_over_fact(m, gs)
+        if f:
+            insights.append(f"{f['title']}. {f['detail']}")
+    # Goal problems first, then what the code found in the month. Things the goal facts already
+    # say (this week's plan) or that never help (rent is the biggest bill) are left out.
+    urgent = [f for f in tips(today) if f["id"] in ("goal_behind", "goal_past", "no_date", "goal_done")]
+    found = [f for f in review_findings(ms["month"], today) if f["id"] not in ("total", "left_over", "top_category")]
+    for f in urgent + found:
+        insights.append(f"{f['title']}. {f['detail']}")
+    return {"today": nice(today), "goal": goal, "insights": insights[:8],
+            "this_month": month_facts(ms), "last_month": month_facts(prev) if prev["count"] else "Nothing logged.",
+            "how_the_app_works": APP_HELP}

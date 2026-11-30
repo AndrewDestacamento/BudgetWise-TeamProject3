@@ -27,6 +27,7 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "subscriptions": ("Subscriptions", "flexible"),
     "health": ("Health & fitness", "flexible"),
     "personal": ("Personal care", "flexible"),
+    "travel": ("Travel", "flexible"),
     "fees": ("Bank fees", "flexible"),
     "transfer": ("Transfers", "transfer"),
     "other": ("Other", "flexible"),
@@ -54,9 +55,10 @@ RULES: list[tuple[str, str]] = [
     # transfers between own accounts / to savings
     (r"TRANSFER TO SAV|TRANSFER FROM SAV|ONLINE TRANSFER|TO SAVINGS", "transfer"),
     # housing and bills
-    (r"\bRENT\b|APARTMENT|PROPERTY MGMT|LEASING", "housing"),
+    (r"\bRENT\b(?! A CAR)|APARTMENT|PROPERTY MGMT|LEASING", "housing"),
     (
-        r"FPL|DUKE ENERGY|ELECTRIC|WATER UTIL|UTILITIES|GAS COMPANY|XFINITY|COMCAST|SPECTRUM|AT&T|ATT\b|VERIZON|T-MOBILE|TMOBILE|CRICKET|MINT MOBILE",
+        r"FPL|DUKE ENERGY|ELECTRIC|WATER UTIL|UTILITIES|GAS COMPANY|XFINITY|COMCAST|SPECTRUM|AT&T|ATT\b|VERIZON|T-MOBILE|TMOBILE|CRICKET|MINT MOBILE|"
+        r"WIRELESS|INTERNET|FIBER|BROADBAND|CABLE BILL|PHONE BILL|WATER BILL|SEWER|TRASH",
         "utilities",
     ),
     (r"GEICO|PROGRESSIVE|STATE FARM|ALLSTATE|INSURANCE|LEMONADE", "insurance"),
@@ -71,9 +73,15 @@ RULES: list[tuple[str, str]] = [
         "subscriptions",
     ),
     (r"PLANET FITNESS|LA FITNESS|GYM|ORANGETHEORY|CRUNCH", "health"),
+    (r"AIRLINE|AIRLINES|AIRWAYS|\bAIR\b.*TICKET|FLIGHT|DELTA AIR|SOUTHWEST AIR|JETBLUE|SPIRIT AIR|FRONTIER AIR|"
+     r"HOTEL|MOTEL|\bINN\b|MARRIOTT|HILTON|HYATT|AIRBNB|VRBO|EXPEDIA|BOOKING\.COM|HOTELS\.COM|KAYAK|"
+     r"\bAMTRAK\b|GREYHOUND|RENTAL CAR|HERTZ|ENTERPRISE RENT|\bAVIS\b|BUDGET RENT", "travel"),
+    (r"OVERDRAFT|NSF FEE|SERVICE FEE|BANK FEE|ATM FEE|LATE FEE|SERVICE CHARGE|INTEREST CHARGE|FINANCE CHARGE|"
+     r"FOREIGN TRANSACTION|ANNUAL FEE|PURCHASE INTEREST|CASH ADVANCE FEE|FEE REVERSAL", "fees"),
     # day-to-day
     (
-        r"PUBLIX|WALMART GROCERY|WAL-MART.*GROC|ALDI|KROGER|TRADER JOE|WHOLE FOODS|WINN-DIXIE|SAFEWAY|COSTCO|SPROUTS|INSTACART(?!.*PAYOUT)|FOOD LION|H-E-B|HEB\b",
+        r"PUBLIX|WALMART GROCERY|WAL-MART.*GROC|ALDI|KROGER|TRADER JOE|WHOLE FOODS|WINN-DIXIE|SAFEWAY|COSTCO|SPROUTS|INSTACART(?!.*PAYOUT)|FOOD LION|H-E-B|HEB\b|"
+        r"FARMERS MARKET|FARMER'S MARKET|SUPERMARKET|SUPER MARKET|GROCERY|FRESH MARKET",
         "groceries",
     ),
     (
@@ -81,7 +89,7 @@ RULES: list[tuple[str, str]] = [
         "dining",
     ),
     (
-        r"SHELL|EXXON|MOBIL|CHEVRON|SUNOCO|WAWA|RACETRAC|CIRCLE K|SPEEDWAY|BP#|BP \d|MARATHON|7-ELEVEN|CITGO|UBER \*?TRIP|LYFT \*?RIDE|LYFT\b(?!.*PAYOUT)|PARKING|TOLL|SUNPASS|E-ZPASS|TRANSIT|METRO",
+        r"SHELL|EXXON|MOBIL\b|CHEVRON|SUNOCO|WAWA|RACETRAC|CIRCLE K|SPEEDWAY|BP#|BP \d|MARATHON|7-ELEVEN|CITGO|UBER \*?TRIP|LYFT \*?RIDE|LYFT\b(?!.*PAYOUT)|PARKING|TOLL|SUNPASS|E-ZPASS|TRANSIT|METRO",
         "transport",
     ),
     (
@@ -90,20 +98,21 @@ RULES: list[tuple[str, str]] = [
     ),
     (r"GREAT CLIPS|SUPERCUTS|SALON|BARBER|ULTA|SEPHORA", "personal"),
     (
-        r"AMAZON|AMZN|TARGET|WALMART|WAL-MART|BEST BUY|SHEIN|TEMU|ETSY|EBAY|NIKE|OLD NAVY|TJ ?MAXX|ROSS|MARSHALLS|HOME DEPOT|LOWE'S|LOWES|IKEA|APPLE STORE",
+        r"AMAZON|AMZN|TARGET|WALMART|WAL-MART|BEST BUY|SHEIN|TEMU|ETSY|EBAY|NIKE|OLD NAVY|TJ ?MAXX|ROSS|MARSHALLS|HOME DEPOT|LOWE'S|LOWES|IKEA|APPLE STORE|"
+        r"BOOK SHOP|BOOKSHOP|BARNES|BOOKS\b",
         "shopping",
     ),
     (
         r"AMC|REGAL|CINEMA|TICKETMASTER|STUBHUB|EVENTBRITE|STEAM|BOWLING|TOPGOLF|CONCERT|DAVE & BUSTER",
         "entertainment",
     ),
-    (r"OVERDRAFT|NSF FEE|MONTHLY SERVICE FEE|ATM FEE|LATE FEE|SERVICE CHARGE", "fees"),
     # plain words people type in chat ("$20 on food", "gas", "groceries")
     (r"\bGROCER", "groceries"),
     (
         r"\b(FOOD|LUNCH|DINNER|BREAKFAST|BRUNCH|COFFEE|TAKEOUT|TAKE OUT|DRINKS|SNACKS?|PIZZA|FAST FOOD)\b",
         "dining",
     ),
+    (r"\b(HOTEL|MOTEL|FLIGHT|FLIGHTS|AIRFARE|PLANE TICKETS?|AIRBNB|HOSTEL|RESORT|TRIP)\b", "travel"),
     (r"\b(GAS|FUEL|PARKING|BUS|TRAIN|RIDE|RIDES|TOLLS?)\b", "transport"),
     (r"\b(CLOTHES|SHOES|OUTFIT)\b", "shopping"),
     (r"\b(MOVIES?|CONCERT|GAMES?|BOWLING|TICKETS?)\b", "entertainment"),
@@ -199,7 +208,7 @@ def rule_category(description: str, amount: float) -> str | None:
 
 # Categories offered as chips when logging by hand (bills included, since people pay them too).
 LOG_CATEGORIES = ["dining", "groceries", "transport", "shopping", "entertainment", "personal",
-                  "health", "subscriptions", "housing", "utilities", "education", "other"]
+                  "health", "subscriptions", "travel", "housing", "utilities", "education", "other"]
 
 # Plain words people actually typed in testing ("lunch", "snacks", "Publix", "PlayStation").
 # Only used to PRE-FILL a form. The user confirms before anything is saved.
@@ -224,4 +233,36 @@ KEYWORDS = {
     "housing": ["rent", "mortgage"],
     "utilities": ["phone bill", "electric", "electricity", "water bill", "internet", "wifi"],
     "education": ["tuition", "textbook", "textbooks", "books for class"],
+    "travel": ["hotel", "motel", "flight", "flights", "airfare", "plane ticket", "plane tickets", "airbnb",
+               "hostel", "resort", "vacation", "trip"],
 }
+
+
+# What banks write in their own Category column, mapped to ours. Only used when our own
+# merchant rules have nothing better, because banks are often vague ("Shopping" for Topgolf).
+BANK_CATEGORIES = {
+    "subscriptions": "subscriptions", "streaming": "subscriptions",
+    "groceries": "groceries", "grocery": "groceries", "supermarkets": "groceries",
+    "dining": "dining", "restaurants": "dining", "food & drink": "dining", "food and drink": "dining",
+    "fast food": "dining", "coffee shops": "dining",
+    "gas": "transport", "gas & fuel": "transport", "fuel": "transport", "transportation": "transport",
+    "auto": "transport", "automotive": "transport", "auto & transport": "transport", "parking": "transport",
+    "travel": "travel", "airfare": "travel", "hotel": "travel", "lodging": "travel",
+    "shopping": "shopping", "merchandise": "shopping", "home": "shopping", "electronics": "shopping",
+    "health": "health", "health & wellness": "health", "medical": "health", "pharmacy": "health",
+    "fitness": "health", "personal": "personal", "personal care": "personal",
+    "entertainment": "entertainment", "recreation": "entertainment",
+    "bills & utilities": "utilities", "utilities": "utilities", "phone": "utilities",
+    "education": "education", "insurance": "insurance",
+    "fees & adjustments": "fees", "fees": "fees", "interest": "fees", "interest expense": "fees",
+    "interest charge": "fees", "bank fees": "fees",
+    "rent": "housing", "mortgage": "housing", "housing": "housing",
+}
+# Categories a bank uses for money moving, not spending.
+BANK_MOVING_MONEY = {"transfer", "transfers", "payment", "payments", "payment/credit", "credit card payment",
+                     "payments and credits", "income", "paycheck", "deposit"}
+
+
+def bank_category(name: str | None) -> str | None:
+    """Our category for a bank's own label, or None if it isn't one we know."""
+    return BANK_CATEGORIES.get((name or "").strip().lower())

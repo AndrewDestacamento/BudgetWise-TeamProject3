@@ -173,7 +173,7 @@ def test_cut_suggestions_never_point_at_bills():
     assert "Rent" in findings["top_category"]["title"] and "quarter" not in findings["top_category"]["detail"]
     assert "Dining" in findings["top_everyday"]["title"]
     assert findings["biggest"]["title"] == "Biggest everyday purchase: $10.00"   # not the $690 rent
-    assert findings["total"]["detail"] == "That's 8 purchases, about $95.00 each."  # $760 / 8
+    assert findings["total"]["detail"] == "That's 8 purchases: $690.00 on bills and $70.00 on everyday spending."
 
 
 def test_rounding_is_half_up():

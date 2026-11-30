@@ -149,11 +149,11 @@ function Reply({ m, onRetry }: { m: ChatMsg; onRetry: (t: string) => void }) {
             ))}
           </div>
         )}
-        {meta && meta.source !== "draft" && (
+        {meta && meta.source !== "draft" && meta.source !== "unclear" && (
           <p className="mt-1.5 text-[0.75rem] text-faint">
             {meta.source === "ai" ? `AI coach · amounts checked against your data${meta.seconds ? ` · ${meta.seconds}s` : ""}` :
-              meta.source === "calculated" ? "Calculated from your data" : meta.source === "guide" ? "From the guide library (AI is off)" : meta.source === "guardrail" ? "Safety check" : ""}
-            {meta.sources?.length ? ` · ${meta.sources.join(", ")}` : ""}
+              meta.source === "calculated" ? "Worked out from your numbers" : meta.source === "guide" ? "From the guide library (AI is off)" : meta.source === "guardrail" ? "Safety check" : ""}
+            {meta.sources?.length ? ` · Based on the guide ${meta.sources.map((s) => (s.includes(" (") ? `“${s.replace(" (", "” (")}` : `“${s}”`)).join(", ")}` : ""}
           </p>
         )}
       </div>

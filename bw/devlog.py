@@ -5,6 +5,11 @@ back afterwards: what you typed, how code read it, exactly what was sent to the 
 the model said first, whether the checks rejected it and made it try again, and what you
 finally saw on screen.
 
+It also writes one line for everything else you do ("kind": "action"): setting up a goal,
+typing in the What's new box and what code understood, saving, deleting, undoing, uploading
+a file and how it was read, removing a file, changing the goal, and anything the app
+refused, with the reason it gave.
+
 It only records. It never changes what the app does, and a problem in here is swallowed so
 it can never break a turn. The file holds your own numbers, so it is git-ignored.
 """
@@ -40,8 +45,13 @@ def _short(value):
     return value
 
 
+def event(action: str, **fields) -> None:
+    """One line for something the person did that isn't an AI turn."""
+    write("action", action=action, **fields)
+
+
 def write(kind: str, **fields) -> None:
-    """Add one line to the log. kind is 'chat', 'daily' or 'review'."""
+    """Add one line to the log. kind is 'chat', 'daily', 'review' or 'action'."""
     if not enabled():
         return
     try:

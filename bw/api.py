@@ -7,13 +7,18 @@ form before it is saved, even when it started as a typed sentence. The AI only w
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -25,6 +30,24 @@ from .parse import parse_money, read_message
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "web" / "dist"
 app = FastAPI(title="BudgetWise v2")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _refused(request, exc):
+    """Log anything the app turned down (a wrong amount, a date in the past) with the reason it gave."""
+    if request.method != "GET" and request.url.path.startswith("/api/") and request.url.path != "/api/import":
+        devlog.event("refused", request=f"{request.method} {request.url.path}", status=exc.status_code,
+                     app_said=exc.detail)
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def _invalid(request, exc):
+    """A form sent something the checks don't allow. Log what it was and which check stopped it."""
+    devlog.event("refused", request=f"{request.method} {request.url.path}", status=422,
+                 problems=[{"field": ".".join(str(x) for x in e.get("loc", [])[1:]), "sent": e.get("input"),
+                            "check": e.get("msg")} for e in exc.errors()])
+    return await request_validation_exception_handler(request, exc)
 
 
 def _day(v: str | None) -> str:
@@ -170,6 +193,7 @@ def home():
 @app.post("/api/goal")
 def create_goal(g: GoalIn):
     gid = ledger.create_goal(g.name, g.target, g.deadline, g.saved, g.why)
+    devlog.event("create_goal", sent=g.model_dump())
     return {"id": gid, "goal": engine.goal_status()}
 
 
@@ -190,12 +214,14 @@ def patch_goal(gid: str, p: GoalPatch):
             raise HTTPException(400, "Pick a date after today.")
         fields["deadline"] = d.isoformat()
     ledger.update_goal(gid, **fields)
+    devlog.event("change_goal", sent=p.model_dump(exclude_none=True), changed=fields)
     return {"goal": engine.goal_status()}
 
 
 @app.post("/api/goal/{gid}/finish")
 def finish_goal(gid: str):
     ledger.finish_goal(gid)
+    devlog.event("finish_goal", goal=gid)
     return {"ok": True}
 
 
@@ -213,6 +239,7 @@ def fund(f: FundIn):
     if f.direction == "take" and f.amount > g["saved"] + 0.001:
         raise HTTPException(400, f"Your fund only has {engine.money(g['saved'])}.")
     fid = ledger.move_fund(g["id"], amount, f.date, f.note)
+    devlog.event("fund", sent=f.model_dump())
     return {"id": fid, "kind": "fund", "goal": engine.goal_status()}
 
 
@@ -220,6 +247,7 @@ def fund(f: FundIn):
 @app.post("/api/spending")
 def spending(s: SpendIn):
     ids = ledger.add_spending([i.model_dump() for i in s.items])
+    devlog.event("save_spending", saved=[i.model_dump() for i in s.items])
     db.set_setting("default_payment", s.items[-1].payment)
     _mark_logged()
     return {"ids": ids, "kind": "spend", "total": round(sum(i.amount for i in s.items), 2)}
@@ -228,6 +256,7 @@ def spending(s: SpendIn):
 @app.post("/api/income")
 def income(i: IncomeIn):
     iid = ledger.add_income(i.amount, i.date, i.note)
+    devlog.event("save_income", saved=i.model_dump())
     _mark_logged()
     return {"id": iid, "kind": "income"}
 
@@ -243,6 +272,7 @@ def delete_entry(kind: Literal["spend", "income", "fund"], eid: str):
     row = ledger.delete(kind, eid)
     if not row:
         raise HTTPException(404, "That entry is already gone.")
+    devlog.event("delete", entry=kind, row=row)
     return {"kind": kind, "row": row}
 
 
@@ -250,6 +280,7 @@ def delete_entry(kind: Literal["spend", "income", "fund"], eid: str):
 def restore_entry(r: RestoreIn):
     if not ledger.restore(r.kind, r.row):
         raise HTTPException(400, "That entry can't be restored.")
+    devlog.event("undo_delete", entry=r.kind, row=r.row)
     return {"ok": True}
 
 
@@ -286,25 +317,51 @@ def spending_page(month: str | None = None):
     return {"month": m, "months": [{"id": x, "label": engine.month_label(x)} for x in months],
             "summary": engine.month_summary(m, today), "entries": engine.month_entries(m),
             "review": review,
-            "imports": db.q("SELECT * FROM imports ORDER BY created DESC")}
+            "imports": [_import_row(r) for r in db.q("SELECT * FROM imports ORDER BY created DESC, rowid DESC")]}
+
+
+def _import_row(r: dict) -> dict:
+    """One uploaded file as the Spending page shows it: what it was read as, and why."""
+    info = json.loads(r.pop("info") or "{}") if r.get("info") else {}
+    r.pop("file_hash", None)
+    return {**r, "why": info.get("why"), "counts": info.get("counts", {}), "problems": info.get("problems", {})}
 
 
 @app.post("/api/import")
-async def import_csv(file: UploadFile = File(...), kind: Literal["bank", "card"] = Form("bank")):
+async def import_csv(file: UploadFile = File(...), kind: Literal["auto", "bank", "card"] = Form("auto")):
+    """Add a CSV. 'auto' works out whether it is a bank account or a credit card."""
     raw = await file.read()
+    name = file.filename or "upload.csv"
     if len(raw) > 5_000_000:
+        devlog.event("import", file=name, ok=False, problem="too big", bytes=len(raw))
         raise HTTPException(400, "That file is too big. Export a few months at a time.")
     try:
-        result = ledger.import_csv(raw, kind, file.filename or "upload.csv")
+        result = ledger.import_csv(raw, kind, name)
     except ledger.ImportError_ as exc:
+        devlog.event("import", file=name, ok=False, problem=str(exc))
         raise HTTPException(400, str(exc))
-    except Exception:
+    except Exception as exc:
+        devlog.event("import", file=name, ok=False, problem=f"{type(exc).__name__}: {exc}"[:300])
         raise HTTPException(400, "BudgetWise couldn't read that file. Download your transactions as a CSV and try again.")
+    devlog.event("import", file=name, ok=True, asked=kind,
+                 result={k: v for k, v in result.items() if k not in ("columns",)})
+    if result.get("duplicate_file"):
+        return {"result": result, "month": None}
     # the newest month in the file is the one people want to see first
     month = (result.get("last_date") or "")[:7] or None
     if month:
         await _review(month)
     return {"result": result, "month": month}
+
+
+@app.delete("/api/imports/{imp}")
+async def remove_import(imp: str):
+    """Take back everything one uploaded file added."""
+    out = ledger.remove_import(imp)
+    if not out:
+        raise HTTPException(404, "That file isn't in BudgetWise any more.")
+    devlog.event("remove_import", **out)
+    return {"ok": True, **out}
 
 
 @app.post("/api/review")
@@ -342,7 +399,9 @@ def _findings_sig(findings: list[dict]) -> str:
 @app.post("/api/read")
 def read(t: TextIn):
     """Read a typed sentence in plain code. Nothing is saved: the screen shows a form to confirm."""
-    return _read(t.text)
+    out = _read(t.text)
+    devlog.event("read_typed", you_typed=t.text, code_read=out)
+    return out
 
 
 def _read(text: str) -> dict:
@@ -363,6 +422,7 @@ def chat_history():
 @app.delete("/api/chat")
 def clear_chat():
     db.x("DELETE FROM chat")
+    devlog.event("clear_chat")
     return {"ok": True}
 
 
@@ -380,6 +440,16 @@ async def chat(t: TextIn):
         devlog.write("chat", you_typed=text, code_read="blocked by the input guardrail",
                      source="guardrail", you_saw=reply["text"], seconds=round(time.time() - started, 2))
         return reply
+    if guardrails.looks_like_nonsense(text):
+        reply = {"type": "text", "source": "unclear",
+                 "text": "I didn't catch that. You can ask about your goal or your spending, or type a purchase "
+                         "like \"12 lunch\" to log it.",
+                 "actions": [{"label": q, "action": "retry", "text": q} for q in
+                             ("How am I doing on my goal?", "Where can I save money?")]}
+        _chat_add("assistant", reply["text"], reply)
+        devlog.write("chat", you_typed=text, code_read="didn't look like words", source="unclear",
+                     you_saw=reply["text"], seconds=round(time.time() - started, 2))
+        return reply
     r = _read(text)
     if r["intent"] == "afford":
         a = r["afford"]
@@ -395,8 +465,8 @@ async def chat(t: TextIn):
         reply = {"type": "text", "text": out["text"], "source": out["source"], "sources": out.get("sources", []),
                  "seconds": out.get("seconds"), "calls": out.get("calls"),
                  "actions": _actions_for(text) if out["source"] in ("ai", "guide") else []}
-        if out["source"] == "failed":
-            reply["actions"] = [{"label": "Try again", "action": "retry", "text": text}]
+        if out.get("ai_failed"):
+            reply["actions"] = [{"label": "Ask the AI again", "action": "retry", "text": text}] + _actions_for(text)[:1]
     calls = reply.pop("calls", None)          # the prompts go to the dev log only, never to the browser or the database
     _chat_add("assistant", reply["text"], reply)
     devlog.write("chat", you_typed=text, intent=r["intent"], code_read=r, source=reply["source"],
@@ -418,6 +488,9 @@ def _actions_for(question: str) -> list[dict]:
     """Next steps under an AI answer. Chosen by code from the topic, never by the model."""
     low = question.lower()
     acts = []
+    if re.search(r"\b(adjust|change|edit|lower|raise|update|move|push)\b", low) and re.search(
+            r"\b(goal|save|saving|plan|weekly|week|date|deadline|amount|target)\b", low):
+        acts.append({"label": "Change my goal", "to": "/you"})
     if any(w in low for w in ("spend", "spent", "food", "eat", "where", "category", "habit", "cut", "subscription")):
         acts.append({"label": "See my spending", "to": "/spending"})
     if any(w in low for w in ("save", "saving", "goal", "fund", "faster", "sooner", "reach")):
@@ -471,6 +544,7 @@ def daily():
 @app.post("/api/daily/answer")
 def daily_answer(a: DailyAnswer):
     db.x("UPDATE daily SET answer=? WHERE date=?", (a.answer, db.today().isoformat()))
+    devlog.event("daily_answer", answer=a.answer)
     return daily_card(db.today())
 
 
@@ -536,17 +610,21 @@ def settings(s: SettingsIn):
         db.set_setting("name", s.name.strip() or None)
     if s.default_payment:
         db.set_setting("default_payment", s.default_payment)
+    devlog.event("settings", sent=s.model_dump(exclude_none=True))
     return {"ok": True}
 
 
 @app.post("/api/parse-money")
 def parse_money_api(t: TextIn):
-    return parse_money(t.text)
+    out = parse_money(t.text)
+    devlog.event("read_amount", you_typed=t.text, code_read=out)
+    return out
 
 
 @app.post("/api/sample")
 def load_sample():
     sample.load()
+    devlog.event("load_sample")
     return {"ok": True}
 
 
@@ -568,10 +646,12 @@ def reset(r: ResetIn | None = None):
     If saving the copy fails, the app is still emptied: the person asked for their data gone.
     """
     try:
-        return {"ok": True, "saved_to": archive.snapshot(r.note if r else None, clear=True)["folder"]}  # None if there was nothing to save
+        folder = archive.snapshot(r.note if r else None, clear=True)["folder"]   # None if there was nothing to save
     except Exception:
         db.reset()
-        return {"ok": True, "saved_to": None}
+        folder = None
+    devlog.event("start_fresh", saved_previous_run_to=folder, by="Delete all my data")
+    return {"ok": True, "saved_to": folder}
 
 
 @app.get("/api/testing")
@@ -587,7 +667,10 @@ def testing_snapshot(s: SnapshotIn | None = None):
     """Save this run under testing/, then empty the app unless clear is off."""
     _need_devtools()
     s = s or SnapshotIn()
-    return {"ok": True, "session": archive.snapshot(s.note, clear=s.clear)}
+    session = archive.snapshot(s.note, clear=s.clear)
+    devlog.event("start_fresh" if s.clear else "save_copy", saved_previous_run_to=session["folder"],
+                 note=s.note, by="Testing tools card")
+    return {"ok": True, "session": session}
 
 
 # ------------------------------------------------------------------ the web app

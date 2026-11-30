@@ -22,7 +22,8 @@ export function EntryRow({ e, showDate = false, removable = false }: { e: Entry;
     });
   };
   const sub =
-    e.kind === "fund" ? "Goal fund" : e.kind === "income" ? "Money in" : catInfo(e.category).label;
+    e.kind === "fund" ? "Goal fund" : e.kind === "income" ? "Money in"
+      : e.refund ? `Refund · ${catInfo(e.category).label}` : catInfo(e.category).label;
   return (
     <li className="group flex items-center gap-3 py-2.5">
       <CatIcon id={e.kind === "income" ? "income" : e.category} size={16} />
@@ -35,7 +36,7 @@ export function EntryRow({ e, showDate = false, removable = false }: { e: Entry;
           {e.source.includes("csv") && <FileSpreadsheet size={12} className="text-faint" aria-label="From a statement" />}
         </p>
       </div>
-      <p className={cn("num font-semibold", e.kind === "income" && "text-forest", e.kind === "fund" && "text-marigold")}>
+      <p className={cn("num font-semibold", (e.kind === "income" || e.refund) && "text-forest", e.kind === "fund" && "text-marigold")}>
         {e.amount > 0 ? "+" : "−"}
         {money(Math.abs(e.amount))}
       </p>

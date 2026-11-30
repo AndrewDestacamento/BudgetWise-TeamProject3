@@ -46,9 +46,9 @@ Notes:
 **To look around quickly**, click *Explore with a sample person* on the first screen. That loads
 Maya, a student who delivers for DoorDash and tutors, so her pay arrives at random times.
 
-**To try a statement upload**, go to the Spending tab and use the two files in `samples/`:
-`sample_bank_checking.csv` (choose *Bank account*) and `sample_credit_card.csv` (choose
-*Credit card*).
+**To try a statement upload**, go to the Spending tab and drop in any of the CSV files in
+`samples/` or `tests/fixtures/` (several at once is fine). BudgetWise works out by itself which
+is a bank account and which is a credit card, and says why.
 
 ---
 
@@ -87,7 +87,7 @@ Every row below is a real problem from the five M4 testing sessions.
 | The credit-card question was asked over and over. | "Paid with" is remembered, and the daily check-in is asked at most once a day. |
 | The AI went in circles and people got stuck. | The AI is not allowed to ask questions back, and the buttons under its answers are chosen by code. |
 | AI timeouts blocked the whole app. | Nothing waits on the AI. If it is slow or off, the calculated text appears and everything keeps working. |
-| People wanted their real spending from the bank, not typing. | Bank and credit-card CSV upload. Re-uploading the same file adds nothing, card payments are not counted twice, and purchases you already typed are matched instead of duplicated. |
+| People wanted their real spending from the bank, not typing. | Bank and credit-card CSV upload that reads almost any CSV, works out bank or card by itself, and never counts money twice (see "How statements are read" below). |
 
 ---
 
@@ -98,7 +98,7 @@ There are four tabs. Each one answers one question.
 | Tab | The question it answers | What is on it |
 |---|---|---|
 | **Home** | "Am I on track?" | Your goal: saved so far, out of how much, a progress bar, and **On track** or **Behind** with the reason. This week: how much you have added out of this week's plan. Today's tip from the AI coach with one button. One box for typing anything, and your recent entries. |
-| **Spending** | "Where does my money go?" | Pick a month. Totals, the AI review of that month (3 points), a category chart, a day-by-day chart, CSV upload for bank and card statements, and every entry with search, delete and undo. |
+| **Spending** | "Where does my money go?" | Pick a month. Totals, the AI review of that month (3 points), a category chart, a day-by-day chart, money in and out with what was left over, CSV upload (drop several files at once, remove any of them), and every entry with search, delete and undo. |
 | **Coach** | "What should I do?" | Chat with an AI that knows your real numbers. Type "$12 lunch" and you get a form to check. "Can I afford a $60 dinner?" is answered with what it means for your goal. |
 | **You** | "How do I change things?" | Edit or close your goal, your name, how you usually pay, load the sample person, delete your data. |
 
@@ -128,8 +128,30 @@ out by hand.
 | **On track / Behind** | By now you would want: goal × days in finished weeks ÷ days in the whole goal. If you have saved at least that, you are on track. In week 1 you are never behind. | $500 × 7 ÷ 91 = $38.46. You have $10.00, so **$28.46 behind** |
 | **Spending a quarter less** | Only for everyday spending (food, shopping, gas…). Never for rent, bills, insurance, debt or school. | $360.56 ÷ 4 = **$90.14** |
 | **Compared with last month** | Only when the month is over and the month before is fully covered by your data. | |
+| **Left over** | Money in this month − spending this month. Only shown when some money in is logged, because without it the number would just be minus your spending. | $4,907.18 − $3,625.63 = **$1,281.55** |
+| **Refunds** | A refund or return takes money off its category for that month, never below $0. It is not counted as a purchase. | Best Buy $89.99 bought, then returned: **$0.00** |
+| **Goal date "3 months"** | The same day 3 calendar months later, or that month's last day if it is shorter. | Nov 30 + 3 months = **Feb 28** |
 
 Money is rounded the normal way (half up) using exact decimals, so $0.125 becomes $0.13.
+
+### How statements are read
+
+Drop in any CSV: a bank's export, a card's export, or a list you made yourself. For each file:
+
+| What's in it | What BudgetWise does |
+|---|---|
+| Bank account or credit card? | Worked out from the file: a Type column, "Payment Thank You" rows and interest charges mean a card; paychecks, a running balance and rent mean a bank. The result says why, and "Not right?" switches it. |
+| Card purchases as positive or negative numbers | The card's payments are always the other sign, so they tell which is which. |
+| Paying the card from your bank | A transfer, not spending. The card's own "Payment Thank You" is left out, so nothing is counted twice. |
+| Moving money between checking and savings | A transfer, not income or spending. |
+| A refund or return | Taken off spending in its category. |
+| Interest earned | Money in. Interest charged on a card: a cost, under bank fees. |
+| The same file twice | Nothing added, and it says so. Overlapping exports add only the new rows. |
+| A wrong file (Excel, PDF, contacts list, empty) | Nothing added, and a plain message says what it is. |
+| Rows it can't read | Skipped and counted, with the reason, while the rest of the file still goes in. |
+
+Every uploaded file is listed under **Your files** with a remove button that takes back
+everything it added.
 
 ---
 
@@ -156,7 +178,11 @@ screenshot at 1520&times;950 to regenerate it._
 
 - **Coach** writes the daily tip about one fact the code picked. It sees only the goal's name
   and that one fact, so it cannot borrow an unrelated number.
-- **Advisor** answers questions in the chat, using your numbers plus our five budgeting guides.
+- **Advisor** answers questions in the chat. It reads a fact sheet the code builds (goal,
+  this month and last month, what is inside each category, money left over, subscriptions,
+  interest), a short list of **insights** the code found (best first), a guide to **how the app
+  works** so it never invents a button, and the most relevant of our five budgeting guides
+  (CFPB and Penn State Extension). The guide it used is shown under the answer, not in it.
 - **Reviewer** turns the code's findings for one month into a short review: one summary line and
   three points. It is saved per month and rewritten if that month's numbers change.
 
@@ -164,9 +190,12 @@ screenshot at 1520&times;950 to regenerate it._
 
 1. An input guardrail runs before the model is called (`bw/guardrails.py`, copied unchanged from M4).
 2. The answer has to come back in a fixed shape, which code checks.
-3. Every dollar amount in the answer must exist in the data. One retry, then the calculated text.
+3. Every dollar amount in the answer must exist in the data. One retry, then an answer worked
+   out by code from the same facts (never a dead-end error).
 4. There is a timeout. If the model is slow, the calculated text is shown.
 5. A question at the end of an AI answer is removed, and all amounts are rewritten as $0.00 style.
+6. Keyboard mashing ("eflbrifvqbifbavi") never reaches the model: code answers "I didn't catch
+   that" with two example questions.
 
 ---
 
@@ -188,12 +217,15 @@ Once a day, **code** decides which message you get:
 ..\venv\Scripts\python.exe -m pytest -q tests
 ```
 
-You should see **93 passed**. The tests cover:
+You should see **151 passed**. The tests cover:
 
 - the exact sentences that failed in testing (`test_parse.py`)
 - the money maths: weekly plan, on track / behind, month totals, rounding — every expected
   answer worked out by hand (`test_engine.py`)
-- CSV import: duplicates, card payments, matching what you typed (`test_import.py`)
+- CSV import (`test_import.py`): the four statements from our 30 Nov test run in
+  `tests/fixtures/` with every November number worked out by hand, a long list of messy and
+  homemade files, files that aren't statements at all, and 400 randomly damaged files that must
+  either import or give a plain message
 - the API checks, the daily message, undo (`test_api.py`)
 - the AI safety nets, using a fake model so no network is used (`test_ai.py`)
 - the developer log: off by default, and prompts never leak into the app (`test_devlog.py`)
@@ -203,8 +235,8 @@ You should see **93 passed**. The tests cover:
 
 ## 8. Developer log (for working out why the AI said something)
 
-Off unless you turn it on. When it is on, **every turn is written to one file**, so a whole
-test session can be read back afterwards.
+Off unless you turn it on. When it is on, **every AI turn and everything you do** is written to
+one file, so a whole test session can be read back afterwards.
 
 Two ways to turn it on. Either add this line to a `.env` file (this folder's, or the M4 one in
 the repo root), which stays on until you change it:
@@ -238,6 +270,11 @@ grounding check caught it, and what you were shown instead.
 
 Chat turns that never reach the model (a typed purchase, "can I afford", a blocked message) are
 logged too, with no `model_calls`.
+
+Everything else you do is one line with `"kind": "action"`: creating or changing the goal,
+what you typed in the What's new box **and what code understood**, saving, deleting, undo, every
+upload (how the file was read and what was added or left out), removing a file, starting fresh,
+and anything the app **refused** with the reason it gave (`"action": "refused"`).
 
 To stop logging, set it back to `0` (or remove the line) if you put it in `.env`, or just close
 that PowerShell window if you set it there. To clear the log, delete the `logs` folder.
@@ -342,12 +379,13 @@ bw/archive.py       saving a test run and starting fresh
 reset.py            the one command that saves a run and empties the app
 docs/               the architecture diagram and the HTML it is made from
 bw/guardrails.py    copied unchanged from the M4 app
-bw/importer.py      the bank CSV reader, from the M4 app
+bw/importer.py      reads any CSV: finds the columns, dates, amounts and signs, row by row
 bw/categories.py    categories and merchant rules from the M4 app, plus chat keywords
 bw/knowledge.py     keyword search over the five budgeting guides in knowledge/
 web/                the React app (same stack and design as M4)
 web/dist/           the built app, committed so it runs without Node
 samples/            a bank CSV and a credit-card CSV for trying uploads
+tests/fixtures/     the four statements from the 30 Nov test run (checking, savings, two cards)
 tests/              73 tests
 data/               your own data, made on first run and never committed
 logs/               the developer log, when it is on. Never committed

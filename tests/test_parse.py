@@ -51,3 +51,20 @@ def test_dates_relative():
 
 def test_exact_date_beats_holiday_word():
     assert parse_goal("I want to save $800 for christmas by december 20", T)["deadline"] == "2026-12-20"
+
+
+def test_dinner_also_hotel():
+    """Typed in testing on 30 Nov: the 'also' was left in the note."""
+    items = read_message("90 dinner, 100 dinner also hotel, 40 bus ticket", T)["items"]
+    assert [(i["amount"], i["category"], i["note"]) for i in items] == [
+        (90.0, "dining", "Dinner"), (100.0, "dining", "Dinner, Hotel"), (40.0, "transport", "Bus Ticket")]
+
+
+def test_an_item_never_borrows_the_word_before_it():
+    items = read_message("60 dinner and 40 widget", T)["items"]
+    assert items[1]["category"] is None and items[1]["note"] == "Widget"
+
+
+def test_travel_words():
+    for text in ("120 hotel", "$300 flight", "airbnb 210", "spent 85 on a plane ticket"):
+        assert read_message(text, T)["items"][0]["category"] == "travel", text

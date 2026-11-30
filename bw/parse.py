@@ -260,10 +260,17 @@ def parse_spending(text: str, today: date, default_payment: str = "account") -> 
     for i, a in enumerate(amounts):
         after_end = amounts[i + 1]["start"] if i + 1 < len(amounts) else len(text)
         after = text[a["end"]:after_end]
-        cut = _SPLIT_WORDS.search(after)
-        after_own = after[:cut.start()] if cut and i + 1 < len(amounts) else re.split(r"[,;?!]|\s-\s", after)[0]
+        # Between two amounts, the LAST "and" / "," is where the next item starts:
+        # in "100 dinner also hotel, 40 bus", the "also" is inside this item.
+        cuts = list(_SPLIT_WORDS.finditer(after))
+        after_own = after[:cuts[-1].start()] if cuts and i + 1 < len(amounts) else re.split(r"[,;?!]|\s-\s", after)[0]
         before_start = amounts[i - 1]["end"] if i else 0
         before = text[before_start:a["start"]]
+        if i:
+            # Only the words after the last "and" / "," belong to this item: in "60 dinner and
+            # 40 widget", "dinner" is the first item's, so the widget is not dinner.
+            splits = list(_SPLIT_WORDS.finditer(before))
+            before = before[splits[-1].end():] if splits else ""
         cat, word = find_category(after_own)
         if not cat:
             cat, word = find_category(before)
@@ -289,13 +296,16 @@ def parse_spending(text: str, today: date, default_payment: str = "account") -> 
 
 
 def _note_from(fragment: str) -> str:
+    """A short note from the words around an amount: "dinner also hotel" -> "Dinner, Hotel"."""
+    fragment = _SPLIT_WORDS.sub(",", fragment.lower())       # 'and', 'also', '&' between two things
     words = re.sub(r"\b(on|at|for|from|to|the|a|an|my|some|i|spent|paid|bought|got|today|yesterday|"
                    r"with|using|credit|debit|card|cash|ago|days?|last|night|this|morning|dollars?|bucks|"
                    r"one|two|three|four|five|six|seven|couple|few|of|and|it|was|for)\b", " ",
                    fragment.lower())
-    words = re.sub(r"[^a-z0-9' -]", " ", words)
-    words = re.sub(r"\s+", " ", words).strip()
-    return words[:40].title() if words else ""
+    words = re.sub(r"[^a-z0-9', -]", " ", words)
+    words = re.sub(r"\s*,[\s,]*", ", ", words)               # one comma between parts
+    words = re.sub(r"\s+", " ", words).strip(" ,")
+    return words[:40].strip(" ,").title() if words else ""
 
 
 # ------------------------------------------------------------------ goal sentences

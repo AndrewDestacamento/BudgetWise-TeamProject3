@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, MessageCircle, Package, PiggyBank, Plane, ReceiptText, Shield, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, longDay, money } from "@/lib/format";
-import { Logo, MoneyField, addDays, parseAmount } from "@/components/ui";
+import { Logo, MoneyField, addDays, addMonths, parseAmount } from "@/components/ui";
 import { useToday } from "@/components/Sheets";
 
 // Deliberately broad. Each name also has to read well in a sentence later, because it
@@ -18,10 +18,10 @@ const GOALS: { name: string; icon: LucideIcon; hint: string }[] = [
 ];
 
 const WHEN = [
-  { id: "1m", label: "1 month", days: 30 },
-  { id: "3m", label: "3 months", days: 91 },
-  { id: "6m", label: "6 months", days: 182 },
-  { id: "pick", label: "Pick a date", days: 0 },
+  { id: "1m", label: "1 month", months: 1 },
+  { id: "3m", label: "3 months", months: 3 },
+  { id: "6m", label: "6 months", months: 6 },
+  { id: "pick", label: "Pick a date", months: 0 },
 ];
 const AMOUNTS = [250, 500, 1000, 5000];
 const dayCount = (from: string, to: string) =>
@@ -42,9 +42,9 @@ export default function Welcome() {
   const [busy, setBusy] = useState(false);
 
   const deadline =
-    when === "none" || !when ? null : when === "pick" ? picked || null : addDays(today, WHEN.find((w) => w.id === when)!.days);
+    when === "none" || !when ? null : when === "pick" ? picked || null : addMonths(today, WHEN.find((w) => w.id === when)!.months);
   const tgt = parseAmount(target);
-  const have = parseAmount(saved) ?? 0;
+  const have = parseAmount(saved);
   const days = deadline ? dayCount(today, deadline) : 0;
   const perWeek = tgt && days > 0 ? Math.ceil((tgt / days) * 7 * 100) / 100 : null;
 
@@ -52,6 +52,7 @@ export default function Welcome() {
     setErr("");
     if (step === 0 && !name.trim()) return setErr("Pick one, or type your own.");
     if (step === 1) {
+      if (target.trim() && tgt === null) return setErr("Type the amount in numbers, like 500 or 1,200.");
       if (!tgt) return setErr("Type how much you need.");
       if (!when) return setErr("Pick when you need it by, or choose 'No date'.");
       if (when === "pick" && (!picked || picked <= today)) return setErr("Pick a date after today.");
@@ -61,10 +62,11 @@ export default function Welcome() {
 
   const finish = async () => {
     setErr("");
+    if (have === null) return setErr("Type how much you've set aside, in numbers. Type 0 if nothing yet.");
     if (have > (tgt ?? 0)) return setErr("That's already more than your goal. Raise the goal amount first.");
     setBusy(true);
     try {
-      await api.createGoal({ name: name.trim(), target: tgt!, deadline, saved: have });
+      await api.createGoal({ name: name.trim(), target: tgt!, deadline, saved: have ?? 0 });
       await qc.invalidateQueries();
       nav("/", { replace: true });
     } catch (e) {
@@ -191,7 +193,7 @@ export default function Welcome() {
                   {perWeek && <> &middot; that works out to about <span className="num font-semibold text-forest">{money(perWeek)} a week</span>.</>}
                 </p>
               )}
-              {when === "none" && <p className="mt-4 text-[0.92rem] text-muted">No date set. BudgetWise will still show how fast you're going and when you'd get there.</p>}
+              {when === "none" && <p className="mt-4 text-[0.92rem] text-muted">No date set. BudgetWise will track what you save. Add a date any time on the You tab to get a weekly plan.</p>}
             </div>
           )}
 
@@ -208,7 +210,7 @@ export default function Welcome() {
               </div>
               {tgt && (
                 <div className="mt-6 rounded-2xl bg-forest-soft p-4 text-[0.95rem]">
-                  <span className="font-semibold text-forest">{money(Math.max(0, tgt - have))}</span> to go for {name}
+                  <span className="font-semibold text-forest">{money(Math.max(0, tgt - (have ?? 0)))}</span> to go for {name}
                   {deadline ? <> by {longDay(deadline)}.</> : "."}
                 </div>
               )}

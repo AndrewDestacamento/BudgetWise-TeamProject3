@@ -42,10 +42,11 @@ def test_trailing_question_removed(fake):
     assert out["message"] == "Skip one takeout today."
 
 
-def test_chat_retry_then_fail_message(fake):
+def test_chat_rejected_twice_gives_a_calculated_answer(fake):
     fake.extend(["You should save $123.45.", "Still $123.45."])
     out = asyncio.run(ai.answer("how do I save?", FACTS, []))
-    assert out["source"] == "failed" and "$123.45" not in out["text"]
+    assert out["source"] == "calculated" and out["ai_failed"]
+    assert "$123.45" not in out["text"] and "couldn't answer just now" in out["text"]
 
 
 def test_chat_guardrail_blocks_before_model(fake):
@@ -72,3 +73,58 @@ def test_amounts_always_show_cents(fake):
     out = asyncio.run(ai.answer("how am I doing?", facts, []))
     assert out["source"] == "ai"
     assert "$5.50" in out["text"] and "$494.50" in out["text"] and "1%" in out["text"]
+
+
+# ------------------------------------------------------------------ the chat after testing on 30 Nov
+def test_line_breaks_and_bullets_survive(fake):
+    fake.append("Here is what I'd do.\n- Move $50.00 to the fund on payday.\n- Trim dining a little.")
+    out = asyncio.run(ai.answer("how do I save more?", {**FACTS, "insights": ["$50.00 left over."]}, []))
+    assert out["source"] == "ai"
+    assert out["text"].splitlines()[1] == "- Move $50.00 to the fund on payday."
+
+
+def test_the_source_moves_from_the_text_to_the_line_under_it(fake):
+    fake.append("Save a little each week.\nGUIDE: Reaching a savings goal")
+    out = asyncio.run(ai.answer("how do I reach my goal?", FACTS, []))
+    assert "GUIDE" not in out["text"] and "Source" not in out["text"]
+    assert out["sources"] and out["sources"][0].startswith("Reaching a savings goal (CFPB")
+
+
+def test_a_source_the_model_writes_anyway_is_moved_too(fake):
+    fake.append("Save a little each week. Source: “Reaching a savings goal” – CFPB.")
+    out = asyncio.run(ai.answer("how do I reach my goal?", FACTS, []))
+    assert out["text"] == "Save a little each week." and out["sources"]
+
+
+def test_the_calculated_answer_only_uses_real_numbers(fake):
+    fake.extend(["Save $999.00.", "Save $999.00."])
+    facts = {**FACTS, "insights": ["$1,281.55 left after spending in November so far. $4,907.18 came in."]}
+    out = asyncio.run(ai.answer("where is my money left over", facts, []))
+    assert "$1,281.55" in out["text"] and "$999" not in out["text"]
+    assert not ai._bad_amounts(out["text"], [facts])
+
+
+def test_nonsense_never_reaches_the_model(client, fake):
+    client.post("/api/goal", json={"name": "Trip", "target": 500, "deadline": "2027-02-25", "saved": 0})
+    r = client.post("/api/chat", json={"text": "eflbrifvqbifbavi"}).json()
+    assert r["source"] == "unclear" and "didn't catch that" in r["text"]
+    assert [a["label"] for a in r["actions"]] == ["How am I doing on my goal?", "Where can I save money?"]
+    assert not fake or len(fake) == 0
+
+
+def test_asking_to_change_the_plan_offers_the_goal_page(client):
+    client.post("/api/goal", json={"name": "Trip", "target": 500, "deadline": "2027-02-25", "saved": 0})
+    r = client.post("/api/chat", json={"text": "i want to adjust how much i save"}).json()
+    assert {"label": "Change my goal", "to": "/you"} in r["actions"]
+
+
+def test_the_ai_is_told_how_the_app_works(client, fake, monkeypatch):
+    seen = {}
+
+    async def run(name, instructions, prompt, temperature=0.3):
+        seen["prompt"] = prompt
+        return "Change the goal amount or date on the You tab."
+    monkeypatch.setattr(ai, "_run", run)
+    client.post("/api/goal", json={"name": "Trip", "target": 500, "deadline": "2027-02-25", "saved": 0})
+    client.post("/api/chat", json={"text": "how do I change my weekly amount?"})
+    assert "Edit goal" in seen["prompt"] and "how_the_app_works" in seen["prompt"]

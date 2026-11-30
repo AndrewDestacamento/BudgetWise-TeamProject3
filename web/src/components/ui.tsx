@@ -67,29 +67,43 @@ export function MoneyField({ value, onChange, placeholder = "0.00", autoFocus, i
       <div className="relative">
         <span className={cn("pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-semibold text-faint", large && "text-xl")}>$</span>
         <input id={id} inputMode="decimal" autoFocus={autoFocus} value={value} placeholder={placeholder}
+          aria-invalid={!!value && parsed === null}
           onChange={(e) => onChange(e.target.value)}
           className={cn("field num pl-8", large && "h-14 font-display text-2xl font-bold")} />
       </div>
       {value && parsed !== null && String(parsed) !== value.replace(/[$,\s]/g, "") && (
         <p className="num mt-1 text-[0.82rem] font-medium text-forest">= {money(parsed)}</p>
       )}
-      {value && parsed === null && <p className="mt-1 text-[0.82rem] text-berry">Type an amount like 24.50</p>}
+      {value && parsed === null && (
+        <p role="alert" className="mt-1 text-[0.82rem] font-medium text-berry">Numbers only, like 25 or 25.50</p>
+      )}
     </div>
   );
 }
 
-/** Reads "about 1900", "$2,678", "2.5k". Returns null only when there is no number at all,
- *  so a deliberate 0 (nothing set aside yet) is a real answer, not an error. Callers that
- *  need a positive amount already treat 0 as missing. */
+/** Reads what is typed in a money box: 25, 25.50, 1,250.00, $40, .50 or 2.5k. Anything else
+ *  ("0abd", "1o0", "1.2.3") is null, so the box can say what's wrong instead of guessing.
+ *  0 is a real answer (nothing set aside yet); callers that need more than 0 check for that. */
 export function parseAmount(text: string): number | null {
-  const m = text.toLowerCase().replace(/,/g, "").match(/(\d+(?:\.\d{1,2})?)\s*(k\b)?/);
-  if (!m) return null;
-  const v = parseFloat(m[1]) * (m[2] ? 1000 : 1);
-  return v >= 0 ? Math.round(v * 100) / 100 : null;
+  const t = text.trim().toLowerCase().replace(/^\$\s*/, "").replace(/\s+/g, "");
+  if (!t) return null;
+  const m = t.match(/^(\d{1,3}(?:,\d{3})+|\d+)?(?:\.(\d{0,2}))?$/);
+  if (m && (m[1] || m[2])) {
+    const v = parseFloat(`${(m[1] ?? "0").replace(/,/g, "")}.${m[2] || "0"}`);
+    return Math.round(v * 100) / 100;
+  }
+  const k = t.match(/^(\d+(?:\.\d+)?)k$/);
+  return k ? Math.round(parseFloat(k[1]) * 1000 * 100) / 100 : null;
 }
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export const todayIso = () => iso(new Date());
+/** Same day n months later, or the month's last day when it is shorter: Nov 30 + 3 months is Feb 28. */
+export const addMonths = (isoDay: string, n: number) => {
+  const [y, m, d] = isoDay.split("-").map(Number);
+  const last = new Date(y, m - 1 + n + 1, 0).getDate();
+  return iso(new Date(y, m - 1 + n, Math.min(d, last)));
+};
 export const addDays = (isoDay: string, n: number) => {
   const [y, m, d] = isoDay.split("-").map(Number);
   return iso(new Date(y, m - 1, d + n));
