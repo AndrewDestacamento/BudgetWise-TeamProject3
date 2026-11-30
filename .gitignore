@@ -24,3 +24,8 @@ web/*.tsbuildinfo
 
 # Local secrets. .env.example is committed; a real .env never is.
 .env
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
